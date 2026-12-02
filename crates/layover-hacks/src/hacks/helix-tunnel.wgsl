@@ -3,7 +3,9 @@
 // After xscreensaver's Atunnel (Roman Podobedov & Eric Lassauge, 2003),
 // Timetunnel (Sean Brennan, 2005) and Wormhole (Jon Rafkind, 2004).
 
-const TUNNEL_SPEED: f32 = 2.15;
+// Slow enough that the near ribs pass at about one in two seconds: at three
+// times this they blink.
+const TUNNEL_SPEED: f32 = 0.75;
 const RING_STEP: f32 = 1.30;
 const BASE_RADIUS: f32 = 1.15;
 
@@ -115,7 +117,7 @@ fn streak_shell(
 
     let lane_h = hash22(vec2<f32>(lane + shell_seed * 37.0, shell_seed * 19.3 + g.seed * 29.0));
     let speed_mul = 0.88 + 0.28 * lane_h.x;
-    let z_stream = sp.z + t * (2.80 * speed_mul) + lane_h.y * cell_len * 3.0;
+    let z_stream = sp.z + t * (1.15 * speed_mul) + lane_h.y * cell_len * 3.0;
     let cell = floor(z_stream / cell_len);
     let cf = fract(z_stream / cell_len);
 
@@ -236,7 +238,9 @@ fn hack(p: vec2<f32>, t: f32) -> vec3<f32> {
         let aa_surf = max(aa_z * 0.80, aa_theta);
 
         // Band-limit fine wall features cleanly before subpixel horizon aliasing.
-        let near_fade = smoothstep(0.42, 1.05, d);
+        // Wall the camera brushes fades out before a rib on it fills the side
+        // of the screen for a few frames.
+        let near_fade = smoothstep(0.90, 2.10, d);
         let detail_fade = near_fade * smoothstep(1.85, 0.24, aa_z) * exp(-d * d * 0.011);
 
         // Dark sculpted obsidian wall with moving internal lantern specular along flutes.
