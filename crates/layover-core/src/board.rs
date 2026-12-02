@@ -105,6 +105,11 @@ pub struct HackView {
     /// Its family for the drawer's filters: Fields, 3D, Growth, Particles,
     /// Lines or Text.
     pub kind: String,
+    /// What the wear test would measure it under now (the hack, the care
+    /// pass and the budget): a `wear.json` row with another key is stale.
+    /// Empty when the daemon doesn't say.
+    #[serde(default)]
+    pub wear_key: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -856,6 +856,7 @@ impl Daemon {
                     credit,
                     weight: self.cfg.saver.weight(h.id),
                     kind: layover_hacks::kind(h).into(),
+                    wear_key: String::new(),
                 }
             })
             .collect();
