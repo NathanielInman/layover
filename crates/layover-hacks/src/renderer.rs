@@ -122,7 +122,11 @@ struct Limit {
     drive: f32,
     max_average: f32,
     dt: f32,
-    _pad: f32,
+    hue: f32,
+    hue_on: f32,
+    outputs: f32,
+    canvas: [f32; 2],
+    rects: [[f32; 4]; MAX_OUTPUTS],
 }
 
 #[repr(C)]
@@ -140,6 +144,11 @@ struct CareU {
     _pad: [f32; 2],
 }
 
+/// How many outputs the limiter tells apart.
+pub const MAX_OUTPUTS: usize = 16;
+
+/// The WGSL the limiter and the care pass share.
+const HUE: &str = include_str!("hue.wgsl");
 const PRELUDE: &str = include_str!("hacks/prelude.wgsl");
 const RAYMARCH: &str = include_str!("hacks/raymarch.wgsl");
 const FEEDBACK: &str = include_str!("hacks/feedback.wgsl");
@@ -162,6 +171,7 @@ pub fn shared_source_key() -> String {
         TEXT,
         PICTURES,
         crate::pictures::CARD_KEY,
+        HUE,
         include_str!("limiter.wgsl"),
         include_str!("care.wgsl"),
     ]
@@ -365,6 +375,8 @@ pub struct Renderer {
     queue: wgpu::Queue,
     care: CareSettings,
     canvas: [f32; 2],
+    /// Where the outputs sit on the canvas, for the limiter.
+    outputs: Vec<[f32; 4]>,
     offscreen: Option<Offscreen>,
     hack_bgl: wgpu::BindGroupLayout,
     hack_layout: wgpu::PipelineLayout,
@@ -420,7 +432,9 @@ pub struct Renderer {
     limit: wgpu::Buffer,
     gain: wgpu::Buffer,
     limiter_bgl: wgpu::BindGroupLayout,
-    limiter: wgpu::ComputePipeline,
+    limiter_measure: wgpu::ComputePipeline,
+    limiter_ease: wgpu::ComputePipeline,
+    limiter_sums: wgpu::Buffer,
     care_module: wgpu::ShaderModule,
     care_bgl: wgpu::BindGroupLayout,
     care_layout: wgpu::PipelineLayout,
@@ -717,29 +731,42 @@ impl Renderer {
                 texture_entry(0, comp),
                 uniform_entry(1, comp),
                 storage_entry(2, comp, false),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: comp,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                storage_entry(4, comp, false),
             ],
         });
+        // wgpu starts buffers at zero, and the ease pass leaves them there.
+        let limiter_sums =
+            buffer(device, "limiter sums", MAX_OUTPUTS as u64 * 8, wgpu::BufferUsages::STORAGE);
         let limiter_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("limiter"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("limiter.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl([HUE, include_str!("limiter.wgsl")].concat().into()),
         });
         let limiter_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("limiter"),
             bind_group_layouts: &[Some(&limiter_bgl)],
             immediate_size: 0,
         });
-        let limiter = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("limiter"),
-            layout: Some(&limiter_layout),
-            module: &limiter_module,
-            entry_point: Some("measure"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
+        let limiter_pass = |entry| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("limiter"),
+                layout: Some(&limiter_layout),
+                module: &limiter_module,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        let (limiter_measure, limiter_ease) = (limiter_pass("measure"), limiter_pass("ease"));
 
         let care_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("care"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("care.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl([HUE, include_str!("care.wgsl")].concat().into()),
         });
         let care_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("care"),
@@ -774,6 +801,7 @@ impl Renderer {
             queue: queue.clone(),
             care,
             canvas: [1.0, 1.0],
+            outputs: Vec::new(),
             offscreen: None,
             hack_bgl,
             hack_layout,
@@ -823,7 +851,9 @@ impl Renderer {
             limit,
             gain,
             limiter_bgl,
-            limiter,
+            limiter_measure,
+            limiter_ease,
+            limiter_sums,
             care_module,
             care_bgl,
             care_layout,
@@ -839,11 +869,15 @@ impl Renderer {
 
     /// Set the canvas (logical pixels, the bounding box of every output) and
     /// the size the hack pass draws at. A size past what the GPU can draw is
-    /// shrunk to fit in the same shape.
+    /// shrunk to fit in the same shape. A new canvas forgets the outputs
+    /// ([`Renderer::set_outputs`]).
     pub fn resize(&mut self, canvas: [f32; 2], offscreen: [u32; 2]) {
         let offscreen = fit_texture(offscreen, self.device.limits().max_texture_dimension_2d);
         if self.canvas == canvas && self.offscreen.as_ref().is_some_and(|o| o.size == offscreen) {
             return;
+        }
+        if self.canvas != canvas {
+            self.outputs.clear();
         }
         self.canvas = canvas;
         let tex = self.device.create_texture(&wgpu::TextureDescriptor {
@@ -871,10 +905,32 @@ impl Renderer {
                 },
                 wgpu::BindGroupEntry { binding: 1, resource: self.limit.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 2, resource: self.gain.as_entire_binding() },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: self.limiter_sums.as_entire_binding(),
+                },
             ],
         });
         self.offscreen = Some(Offscreen { view, size: offscreen, limiter_bg });
         self.slots.clear();
+    }
+
+    /// Tell the limiter where each output sits: x, y, width and height in
+    /// the canvas's logical pixels, as in [`Placement::rect`]. It holds every
+    /// one under `care.max_average` by itself, so a canvas with dark space
+    /// between outputs, or one busy half, can't hide a bright output. With
+    /// none (the default, and after the canvas changes) the whole canvas
+    /// counts as one. Call it after [`Renderer::resize`].
+    pub fn set_outputs(&mut self, rects: &[[f32; 4]]) {
+        self.outputs = rects.iter().copied().filter(|r| r[2] > 0.0 && r[3] > 0.0).collect();
+        // No desk has this many; keep the whole canvas limited if one does.
+        if self.outputs.len() > MAX_OUTPUTS {
+            self.outputs.clear();
+        }
     }
 
     fn build_pipeline(
@@ -1702,15 +1758,22 @@ impl Renderer {
             _pad: [0.0; 2],
         };
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
-        let limit = Limit {
+        self.hue = self.care.hue(frame.phase);
+        self.hue_on = frame.hack.hue_turn;
+        let whole = [[0.0, 0.0, self.canvas[0], self.canvas[1]]];
+        let outputs: &[[f32; 4]] = if self.outputs.is_empty() { &whole } else { &self.outputs };
+        let mut limit = Limit {
             drive: self.care.drive * self.dim,
             max_average: self.care.max_average,
             dt: frame.dt.max(0.0),
-            _pad: 0.0,
+            hue: self.hue,
+            hue_on: if self.hue_on { 1.0 } else { 0.0 },
+            outputs: outputs.len() as f32,
+            canvas: self.canvas,
+            rects: [[0.0; 4]; MAX_OUTPUTS],
         };
+        limit.rects[..outputs.len()].copy_from_slice(outputs);
         self.queue.write_buffer(&self.limit, 0, bytemuck::bytes_of(&limit));
-        self.hue = self.care.hue(frame.phase);
-        self.hue_on = frame.hack.hue_turn;
         self.aa_on = self.antialias && !frame.hack.text_heavy;
 
         {
@@ -1874,14 +1937,16 @@ impl Renderer {
                 label: Some("limiter"),
                 timestamp_writes: None,
             });
-            pass.set_pipeline(&self.limiter);
+            // `measure` samples once per 2 x 2 texels, 8 x 8 samples a group.
             pass.set_bind_group(0, &off.limiter_bg, &[]);
+            pass.set_pipeline(&self.limiter_measure);
+            pass.dispatch_workgroups(off.size[0].div_ceil(16), off.size[1].div_ceil(16), 1);
+            pass.set_pipeline(&self.limiter_ease);
             pass.dispatch_workgroups(1, 1, 1);
         }
         Ok(())
     }
 
-    /// Forget the limiter's gain, for a new run.
     /// Hand the Departure Board its cells.
     pub fn set_board(&self, data: &BoardData) {
         self.queue.write_buffer(&self.board_buf, 0, bytemuck::bytes_of(data));
@@ -1897,6 +1962,7 @@ impl Renderer {
         self.antialias = on;
     }
 
+    /// Forget the limiter's gain, for a new run.
     pub fn reset_limiter(&self) {
         self.queue.write_buffer(&self.gain, 0, bytemuck::bytes_of(&[0.0f32, 0.0f32]));
     }

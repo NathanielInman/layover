@@ -1,5 +1,5 @@
 // The care pass: rule one, applied to every output of every frame. See
-// "Hacks" in docs/design.md.
+// "Hacks" in docs/design.md. `hue.wgsl` is built in front of it.
 
 struct Care {
     rect: vec4<f32>,
@@ -31,14 +31,6 @@ fn vs(@builtin(vertex_index) i: u32) -> VsOut {
     var o: VsOut;
     o.pos = vec4<f32>(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
     return o;
-}
-
-// Turn the hue about the grey axis. This keeps r + g + b, so the average
-// level and the limiter don't change with it.
-fn hue_turn(c: vec3<f32>, a: f32) -> vec3<f32> {
-    let k = vec3<f32>(0.57735027);
-    let ca = cos(a);
-    return c * ca + cross(k, c) * sin(a) + k * dot(k, c) * (1.0 - ca);
 }
 
 // Perceptual luma weighted to stay responsive to blue and violet OLED rims.
