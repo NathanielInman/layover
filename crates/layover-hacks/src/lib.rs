@@ -755,6 +755,20 @@ pub const HACKS: &[Hack] = &[
         mesh: None,
         source: include_str!("hacks/dispatch-crawl.wgsl"),
     },
+    Hack {
+        id: "word-drift",
+        name: "Word Drift",
+        about: "Short lines from the night line gliding in letter by letter, bobbing for a moment and peeling away to make room for the next (after Fontglide by Jamie Zawinski).",
+        text_heavy: true,
+        hue_turn: true,
+        board: false,
+        raymarch: false,
+        feedback: None,
+        particles: None,
+        lines: None,
+        mesh: None,
+        source: include_str!("hacks/word-drift.wgsl"),
+    },
 ];
 
 pub fn find(id: &str) -> Option<&'static Hack> {
