@@ -61,3 +61,21 @@ impl Gpu {
         format!("{} ({:?}, {})", info.name, info.device_type, info.driver)
     }
 }
+
+#[cfg(test)]
+pub fn in_ci() -> bool {
+    std::env::var("CI").is_ok_and(|v| v == "true")
+}
+
+/// An adapter for a test, or `None` where `LAYOVER_SKIP_GPU_TESTS` says
+/// there is none. Never in CI: a skipped wear test would look like a passed
+/// one.
+#[cfg(test)]
+pub fn for_tests() -> Option<Gpu> {
+    if std::env::var_os("LAYOVER_SKIP_GPU_TESTS").is_some() {
+        assert!(!in_ci(), "LAYOVER_SKIP_GPU_TESTS is set in CI: the wear test is rule five");
+        eprintln!("LAYOVER_SKIP_GPU_TESTS is set: skipping a GPU test");
+        return None;
+    }
+    Some(Gpu::headless().expect("this test needs a Vulkan adapter (CI uses lavapipe)"))
+}

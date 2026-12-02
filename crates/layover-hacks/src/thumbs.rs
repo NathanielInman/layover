@@ -37,18 +37,21 @@ pub struct Thumbs {
 /// What a cached thumbnail was drawn from: the hack's shader, the canvas and
 /// this module's version. A different key means draw it again.
 pub fn key(hack: &Hack, canvas: [f32; 2], size: [u32; 2]) -> String {
-    // FNV-1a: stable across runs and releases, unlike std's hasher.
+    fnv(&[
+        hack.id.as_bytes(),
+        hack.source.as_bytes(),
+        crate::renderer::shared_source_key().as_bytes(),
+        format!("{canvas:?}{size:?}{VERSION}").as_bytes(),
+    ])
+}
+
+/// FNV-1a over `parts`: stable across runs and releases, unlike std's hasher.
+pub(crate) fn fnv(parts: &[&[u8]]) -> String {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    let mut eat = |bytes: &[u8]| {
-        for b in bytes {
-            h ^= *b as u64;
-            h = h.wrapping_mul(0x0000_0100_0000_01b3);
-        }
-    };
-    eat(hack.id.as_bytes());
-    eat(hack.source.as_bytes());
-    eat(crate::renderer::shared_source_key().as_bytes());
-    eat(format!("{canvas:?}{size:?}{VERSION}").as_bytes());
+    for b in parts.iter().copied().flatten() {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
     format!("{h:016x}")
 }
 
@@ -201,7 +204,7 @@ mod tests {
     fn keys_change_with_the_shader_and_the_canvas() {
         let a = crate::find("starfield").unwrap();
         let b = crate::find("night-mail").unwrap();
-        let canvas = crate::wear::G9_CANVAS;
+        let canvas = crate::wear::Desk::g9().canvas;
         assert_eq!(key(a, canvas, [384, 108]), key(a, canvas, [384, 108]));
         assert_ne!(key(a, canvas, [384, 108]), key(b, canvas, [384, 108]));
         assert_ne!(key(a, canvas, [384, 108]), key(a, [2560.0, 1440.0], [384, 216]));
@@ -209,10 +212,7 @@ mod tests {
 
     #[test]
     fn a_loop_and_two_stills_come_out_lifted() {
-        if std::env::var_os("LAYOVER_SKIP_GPU_TESTS").is_some() {
-            return;
-        }
-        let gpu = Gpu::headless().expect("thumbnails need a Vulkan adapter (CI uses lavapipe)");
+        let Some(gpu) = crate::gpu::for_tests() else { return };
         let care = CareSettings::from_config(&layover_core::config::Care::default());
         let t =
             render(&gpu, crate::find("frost-aurora").unwrap(), &care, [64, 18], [5120.0, 1440.0])

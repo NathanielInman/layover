@@ -27,15 +27,18 @@ OLED or not.
 4. **Take turns, then rest.** Hacks hand off every `care.rotate`
    (`care.text_rotate` for text-heavy ones). The run ends in dark.
 5. **Measured, not eyeballed.** Every hack passes the wear test
-   (`layover-hacks/src/wear.rs`) against the shipped budget before it ships.
-   A failing hack is a failing build.
+   (`layover-hacks/src/wear.rs`) against the shipped budget before it ships,
+   at the rate and on the shapes of canvas it ships on. A failing hack is a
+   failing build.
 6. **Safe defaults, honest warnings.** Every limit can be changed. The shipped
    config says why each one exists and warns that raising it puts the
    monitor at risk. `layover check`, the daemon log and the lamp's tooltip
    list every value looser than shipped.
 
 Layover also skips strobing or flashing hacks for photosensitivity rather than
-trying to cap their flash rate.
+trying to cap their flash rate. The wear test measures it: a hack that flashes
+more than three times in a second over a quarter of any 10 degree field
+(WCAG 2.3.1), or that moves a whole output's average by 2% in one frame, fails.
 
 A change that weakens any of these needs its own commit that says so.
 
@@ -343,30 +346,57 @@ drifts 24 pixels either way and 6 up and down.
 
 ### The wear test
 
-`layover-hacks/src/wear.rs` renders a hack headless at 256 × 72 for a
-simulated hour, one frame per second, through the same care pass, and
-measures:
+`layover-hacks/src/wear.rs` renders a hack headless through the same limiter
+and care pass the saver uses and adds up every subpixel. A hack is measured in
+runs of two kinds:
 
-| Metric | Budget |
-| --- | --- |
-| Average picture level | `care.max_average` |
-| Longest lit dwell: a pixel above 15% that changed by less than 3% in a second | `care.max_dwell` |
-| Hottest area: the highest per-pixel average level | `care.max_hot_spot` |
-| Channel share: each of red, green and blue as a share of all light | 40% |
-| Peak drive | `care.max_drive` |
+- **Sparse**: about a frame a second for a long time, small. It measures how
+  light adds up. The frames fall at uneven moments within each second, so a
+  pattern that repeats every second is not caught at the same point each time
+  and taken for still. Stateful hacks take theirs exactly a second apart,
+  since their steps per frame are capped.
+- **Live**: 30 frames a second, larger, coming up out of black as it does on
+  the panel, with stateful hacks at the steps they really take. It measures
+  every frame's average, dwell from every frame, and flashes.
+
+| Metric | Runs | Budget |
+| --- | --- | --- |
+| Brightest frame: the highest average of any one output in any frame | both | `care.max_average` |
+| Longest lit dwell: how long a subpixel, or a pixel's mean, stays above 10% with its lowest and highest level less than 3% apart | both | `care.max_dwell` |
+| Peak drive | both | `care.max_drive` |
+| Hottest area: the highest per-pixel average level | sparse | `care.max_hot_spot` |
+| Uneven: how far any subpixel's average sits above the whole frame's, over 10 minutes or more | sparse | half of `care.max_hot_spot` |
+| Channel share: each of red, green and blue as a share of all light | sparse | 40% |
+| Flashes: in any second, over a quarter of any 10 degree field | live | 3 |
+| Frame jump: how far an output's average moves in one frame | live | 2% |
+
+The three channels are followed apart, since a pure red bar that never moves
+is dim as a mean of three, and so is their mean, since the hue turn moves a
+still picture's light from one channel to the next. The 10% line sits under the shipped `care.max_average`, so
+a still frame the limiter has dimmed all the way still counts as lit. Dwell
+compares the whole stretch rather than one second with the next, so a wobble
+in place is still and a slow drift that goes somewhere is not. "Uneven" is for
+what dwell can't see: a place that keeps going dark and coming back.
 
 `cargo test` runs it for every hack against the shipped budget (it needs a
-GPU adapter; CI uses Mesa's lavapipe). Stateful and particle hacks run with
-their persistent ping-pong state (and particle storage buffer) from a fixed
-seed so accumulation and fades are measured, instanced line/shape hacks
-(`lines`) and depth-buffered 3D mesh hacks (`mesh`) run through the same orbit,
-limiter and care pass so tests verify that static lines, static meshes, unfaded
-stateful hacks and unfaded particle hacks fail the dwell budget while moving or
-fading ones pass deterministically and Z-occlude near geometry over far geometry.
-Picture hacks run on the generated test cards (daylight, dusk and night, from
-a fixed seed) on their own picture clock, and a picture left still fails the dwell
-budget.
-`layover wear <hack>` runs it against your config and writes a heat map PNG.
+GPU adapter; CI uses Mesa's lavapipe): an hour at 256 x 72 and two 40 second
+live runs at 640 x 180 (two seeds, two starts) on the G9, and ten minutes each
+at 320 x 180's worth of pixels on one 16:9 output, one portrait output and two
+stacked ones, each from its own seed. `LAYOVER_WEAR_SHARD=i/n` takes every n-th hack, which is how CI splits
+them across machines; `LAYOVER_WEAR_ONLY=id,id` narrows it while working on a
+hack, and is refused in CI, as `LAYOVER_SKIP_GPU_TESTS` is. Patterns that must
+fail are tests too: still lines, text, pictures and meshes, stateful and
+particle hacks that never fade, color bars, dim greys, a blinking patch and
+8 Hz strobes. Picture hacks run on the generated test cards (daylight, dusk
+and night, from a fixed seed) on their own picture clock.
+
+`layover wear [<hack>...]` runs it against your config on your own desk: the
+outputs as Hyprland places them (the G9's when it can't say), or one output of
+`--canvas WxH`. At the size the saver draws at, it plays `--minutes` (60) sparse,
+then 40 seconds live from each of three starts. It prints every run, writes a
+heat map PNG of the sparse one and keeps a row per hack in `wear.json`. A row says what it measured
+(`key`: the hack's shader, the renderer, the test and the care values), for how
+many minutes and when; a row whose key no longer matches is stale.
 
 ## Config
 

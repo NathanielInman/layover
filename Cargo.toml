@@ -24,3 +24,8 @@ libc = "0.2"
 lto = "thin"
 codegen-units = 4
 strip = true
+
+# The wear test counts every subpixel of every frame on the CPU: ten times
+# slower without this, and it takes minutes as it is.
+[profile.dev.package.layover-hacks]
+opt-level = 3

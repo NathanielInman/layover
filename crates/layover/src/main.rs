@@ -479,46 +479,55 @@ fn thumbs_cmd(rest: &[String]) -> Result<i32> {
 
 fn wear_cmd(rest: &[String]) -> Result<i32> {
     let cfg = load_config()?;
-    let mut ids = Vec::new();
-    let mut minutes = 60u32;
-    let mut out = paths::state_dir().join("wear");
-    let mut it = rest.iter();
-    while let Some(a) = it.next() {
-        match a.as_str() {
-            "--minutes" => {
-                minutes = it.next().ok_or_else(|| anyhow!("--minutes needs a number"))?.parse()?
-            }
-            "--out" => {
-                out = PathBuf::from(it.next().ok_or_else(|| anyhow!("--out needs a directory"))?)
-            }
-            id => ids.push(id.to_string()),
-        }
-    }
-    let hacks = layover_hacks::rotation(&ids).map_err(|e| anyhow!(e))?;
+    let args = WearArgs::parse(rest)?;
+    let out = args.out.unwrap_or_else(|| paths::state_dir().join("wear"));
+    let hacks = layover_hacks::rotation(&args.ids).map_err(|e| anyhow!(e))?;
+    let desk = args
+        .desk
+        .or_else(|| daemon::hyprland_request("j/monitors").and_then(|j| desk_from_hyprland(&j)))
+        .unwrap_or_else(wear::Desk::g9);
     std::fs::create_dir_all(&out).with_context(|| format!("creating {}", out.display()))?;
     let gpu = layover_hacks::gpu::Gpu::headless()?;
     let care = CareSettings::from_config(&cfg.care);
     let budget = Budget::from_care(&cfg.care);
+    let runs = wear::desk_runs(&desk, args.minutes, cfg.power.render_scale);
     let mut failed = 0;
     let mut cache =
         layover_core::wear_cache::WearCache::load(&paths::wear_cache()).unwrap_or_default();
-    cache.minutes = minutes;
     for hack in hacks {
-        let report = wear::run(&gpu, hack, &care, minutes * 60, [256, 72], wear::G9_CANVAS)?;
+        let mut reports = Vec::new();
+        for r in &runs {
+            let report = wear::run(&gpu, hack, &care, &budget, r)?;
+            println!("{}", report.summary());
+            reports.push(report);
+        }
+        // The long run comes first: light adding up is what it measures.
+        let long = &reports[0];
         let png = out.join(format!("{}.png", hack.id));
-        report.write_heat_png(&png, 4)?;
-        let f = report.failures(&budget);
-        println!("{}", report.summary());
-        cache.hacks.retain(|r| r.id != hack.id);
-        cache.hacks.push(layover_core::wear_cache::WearRow {
+        long.write_heat_png(&png, 1024)?;
+        let mut f: Vec<String> = Vec::new();
+        for line in reports.iter().flat_map(|r| r.failures(&budget)) {
+            if !f.contains(&line) {
+                f.push(line);
+            }
+        }
+        cache.set(layover_core::wear_cache::WearRow {
             id: hack.id.into(),
-            average: report.average,
-            max_dwell_secs: report.max_dwell_secs,
-            hot_spot: report.hot_spot,
-            share: report.share,
-            peak: report.peak,
+            key: wear::key(hack, &cfg.care),
+            minutes: args.minutes,
+            measured_at: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or_default(),
+            average: reports.iter().map(|r| r.average).fold(0.0, f32::max),
+            max_dwell_secs: reports.iter().map(|r| r.max_dwell_secs).max().unwrap_or(0),
+            hot_spot: long.hot_spot,
+            share: long.share,
+            peak: reports.iter().map(|r| r.peak).fold(0.0, f32::max),
             failures: f.clone(),
         });
+        // After each hack, so stopping early keeps what was measured.
+        cache.save(&paths::wear_cache())?;
         if f.is_empty() {
             println!("  passes · heat map {}", png.display());
         } else {
@@ -529,12 +538,70 @@ fn wear_cmd(rest: &[String]) -> Result<i32> {
             println!("  heat map {}", png.display());
         }
     }
-    cache.measured_at = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or_default();
-    cache.save(&paths::wear_cache())?;
     Ok(if failed > 0 { 1 } else { 0 })
+}
+
+/// `layover wear`'s arguments.
+#[derive(Debug)]
+struct WearArgs {
+    ids: Vec<String>,
+    minutes: u32,
+    out: Option<PathBuf>,
+    /// The desk to measure instead of this one's.
+    desk: Option<wear::Desk>,
+}
+
+impl WearArgs {
+    fn parse(rest: &[String]) -> Result<WearArgs> {
+        let mut args = WearArgs { ids: Vec::new(), minutes: 60, out: None, desk: None };
+        let mut it = rest.iter();
+        while let Some(a) = it.next() {
+            let mut value = |what| it.next().ok_or_else(|| anyhow!("{a} needs {what}"));
+            match a.as_str() {
+                "--minutes" => {
+                    args.minutes = value("a number")?
+                        .parse()
+                        .ok()
+                        .filter(|m| (1..=24 * 60).contains(m))
+                        .ok_or_else(|| anyhow!("--minutes needs 1 to 1440"))?;
+                }
+                "--out" => args.out = Some(PathBuf::from(value("a directory")?)),
+                "--canvas" => {
+                    let v = value("a size, like 2560x1440")?;
+                    let side = |s: &str| s.parse::<u32>().ok().filter(|p| (64..=32768).contains(p));
+                    let (w, h) = v
+                        .split_once('x')
+                        .and_then(|(w, h)| Some((side(w)?, side(h)?)))
+                        .ok_or_else(|| anyhow!("--canvas {v}: expected a size, like 2560x1440"))?;
+                    args.desk = Some(wear::Desk::single(w as f32, h as f32));
+                }
+                id if id.starts_with('-') => bail!("layover wear has no {id}"),
+                id => args.ids.push(id.to_string()),
+            }
+        }
+        Ok(args)
+    }
+}
+
+/// The desk as Hyprland's `j/monitors` describes it: every monitor where it
+/// sits on the canvas, in logical pixels.
+fn desk_from_hyprland(json: &str) -> Option<wear::Desk> {
+    let canvas = layover_core::thumbs::canvas_from_hyprland(json)?;
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    // One monitor's canvas is the monitor itself, turned and scaled; asking
+    // for each alone keeps one reading of Hyprland's monitors.
+    let mut rects = Vec::new();
+    for m in v.as_array()? {
+        let [w, h] = layover_core::thumbs::canvas_from_hyprland(&format!("[{m}]"))?;
+        let at = |k: &str| m.get(k).and_then(|x| x.as_f64()).unwrap_or(0.0) as f32;
+        rects.push([at("x"), at("y"), w, h]);
+    }
+    let left = rects.iter().map(|r| r[0]).fold(f32::INFINITY, f32::min);
+    let top = rects.iter().map(|r| r[1]).fold(f32::INFINITY, f32::min);
+    for r in &mut rects {
+        (r[0], r[1]) = (r[0] - left, r[1] - top);
+    }
+    Some(wear::Desk { name: "desk".into(), canvas, outputs: rects })
 }
 
 #[cfg(test)]
@@ -558,5 +625,36 @@ mod tests {
         let lamp = Lamp::new("held", "Held by you for 1h more.\nmpv & <friends> keep it on".into());
         let t = markup(lamp).tooltip;
         assert_eq!(t, "<b>Held by you for 1h more.</b>\nmpv &amp; &lt;friends&gt; keep it on");
+    }
+
+    #[test]
+    fn wear_takes_minutes_a_canvas_and_hacks_and_nothing_else() {
+        let parse =
+            |a: &[&str]| WearArgs::parse(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        let a = parse(&["starfield", "--minutes", "5", "--canvas", "1440x2560"]).unwrap();
+        assert_eq!((a.ids.as_slice(), a.minutes), (["starfield".to_string()].as_slice(), 5));
+        assert_eq!(a.desk.unwrap().outputs, [[0.0, 0.0, 1440.0, 2560.0]]);
+        let a = parse(&[]).unwrap();
+        assert!(a.ids.is_empty() && a.minutes == 60 && a.desk.is_none());
+        for bad in [
+            ["--minutes", "0"],
+            ["--minutes", "soon"],
+            ["--canvas", "0x0"],
+            ["--canvas", "2560"],
+            ["--fast", "1"],
+        ] {
+            assert!(parse(&bad).is_err(), "{bad:?}");
+        }
+        assert!(parse(&["--minutes"]).is_err());
+    }
+
+    #[test]
+    fn the_desk_is_every_monitor_where_it_sits() {
+        let json = r#"[{"x":0,"y":0,"width":2560,"height":1440,"scale":1.0,"transform":0},
+                       {"x":-1080,"y":0,"width":3840,"height":2160,"scale":2.0,"transform":1}]"#;
+        let d = desk_from_hyprland(json).unwrap();
+        assert_eq!(d.canvas, [3640.0, 1920.0]);
+        assert_eq!(d.outputs, [[1080.0, 0.0, 2560.0, 1440.0], [0.0, 0.0, 1080.0, 1920.0]]);
+        assert_eq!(desk_from_hyprland("[]"), None);
     }
 }
