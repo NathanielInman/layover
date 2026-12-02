@@ -178,7 +178,7 @@ text { white-space: pre; }
 <text x="385.0" y="429.2" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
 <text x="52.0" y="438.0" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">gear-train       average 0.8%  dwell 17s  hottest  4.4%</text>
 <text x="385.0" y="438.0" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="446.9" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">guards-lantern   average 2.6%  dwell  9s  hottest  3.6%</text>
+<text x="52.0" y="446.9" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">guards-lantern   average 2.3%  dwell  8s  hottest  6.0%</text>
 <text x="385.0" y="446.9" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
 <text x="52.0" y="455.7" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">departure-board  average 1.9%  dwell  8s  hottest  5.5%</text>
 <text x="385.0" y="455.7" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>

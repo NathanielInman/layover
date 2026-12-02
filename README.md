@@ -254,7 +254,7 @@ layover thumbs [--force]       draw the drawer's thumbnails (the drawer runs it 
 | `far-meridian` | Procedural worlds turning through day and night as they drift across the dark: seas and cities, rust deserts, ice, ringed giants and lava (after GLPlanet by David Konerding). |
 | `hive-wire` | Glowing wires crawl cell to cell across a slowly turning honeycomb, branching out from a few sparks and fading behind their own front (after Hextrail by Jamie Zawinski). |
 | `gear-train` | Involute gears meshing in an open trio, a planetary set and a compound train, tumbling slowly as they drift across the dark (after Gears by Jamie Zawinski, after Brian Paul's glxgears). |
-| `guards-lantern` | A guard's lantern searches a dark platform, and a picture from your folder shows only where its light falls (after Spotlight by Rick Schultz). Needs `[saver] images`. |
+| `guards-lantern` | A guard's lantern searches a dark platform, and your pictures show only where its light falls (after Spotlight by Rick Schultz). Needs `[saver] images` or `[saver.immich]`. |
 | `departure-board` | Split-flap rows from the other tools on the desk. Text-heavy, so it drifts, flaps and hands off after 3 minutes. |
 | `cipher-rain` | Strands of signal marks raining down columns at five depths as the camera drifts between them (after GLMatrix and XMatrix by Jamie Zawinski). Text-heavy, so it hands off after 3 minutes. |
 | `dispatch-crawl` | A dispatch from the night line crawling up a plane tipped back toward the stars and fading into the distance (after Starwars by Jamie Zawinski and Claudio Matsuoka). Text-heavy, so it hands off after 3 minutes. |
@@ -265,17 +265,26 @@ A hack is one WGSL function, `hack(p, t) -> color`, in
 `crates/layover-hacks/src/hacks/`. The care pass applies rule one after it,
 and the wear test decides whether it ships.
 
-Picture hacks like Guard's Lantern draw from a folder of your own pictures
-and nothing else: Layover never captures the desktop, which would show your
-open windows to anyone walking past. Point `images` at one, and its
-subfolders are searched too:
+Picture hacks like Guard's Lantern draw from your own pictures and nothing else:
+Layover never captures the desktop, which would show your open windows to anyone
+walking past. Point `[saver] images` at a folder (subfolders are searched too),
+or pull dynamically from Immich with `[saver.immich]`:
 
 ```toml
 [saver]
 images = "~/Pictures/layover"
 ```
 
-Without it they sit out of the rotation.
+```toml
+[saver.immich]
+url = "http://192.168.1.51:30041"
+key_command = ["broker", "get", "IMMICH_API_KEY"]
+people = ["Alice", "Bob"]
+albums = ["Family"]
+favorites = false
+```
+
+Without either source they sit out of the rotation.
 
 ## Config
 

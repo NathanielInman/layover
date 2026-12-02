@@ -173,9 +173,9 @@ instanced Blinn-Phong + rim lighting over `mesh_camera(t)` and
 `mesh_surface(in, cam, front_facing)` shades its own fragments instead, for
 procedural surfaces, and `mesh::sphere` builds a finer sphere for
 `MeshSource::Custom`), and `pictures: Some(...)` also gets
-`hacks/pictures.wgsl` (Tier I: the newest pictures from `saver.images` on a
-mipmapped texture array, with `pic(k, uv, height)`, `pic_uv`, `pic_cover`,
-`pic_contain` and `pic_crossfade(t)`; "Picture hacks" in
+`hacks/pictures.wgsl` (Tier I: the newest pictures from `saver.images` or
+`saver.immich` on a mipmapped texture array, with `pic(k, uv, height)`, `pic_uv`,
+`pic_cover`, `pic_contain` and `pic_crossfade(t)`; "Picture hacks" in
 `docs/hacks-catalog.md` is the guide). A hack with `text_heavy: true` is Tier T: it
 gets the Departure Board's dot font (`FONT`, with punctuation the board never
 shows and an original set of signal marks for rain from `RAIN_FIRST`) and
@@ -212,22 +212,36 @@ previous run showed, so short runs still reach every hack. `layover next
 <id>` (Play it next time on a sheet) pins a hack to start the next run;
 `layover next` alone skips the hack that would come next.
 
-Picture hacks (Tier I) read only from the folder `saver.images` names,
-searched with its subfolders for JPEG, PNG and WebP, and never capture the
-desktop (`ext-image-copy-capture` and `wlr-screencopy` are out of bounds: a
-grab would show open windows to anyone walking past). When `saver.images` is
-empty or has no pictures they sit out of the rotation; asked for by name
-(`--hack`, Audition) with no folder set they show generated test cards. The
-folder may be a share, so the daemon looks at it on a thread of its own
-(every 5 minutes, every 30 seconds while it has nothing) and takes the
-picture hacks in or out between runs. The saver shuffles the folder once per
-run and goes round it in that order, so no picture repeats until every one
-has had its turn, and it reads and decodes one picture ahead on a thread: a
-picture that won't open is skipped, a folder that drops away mid-turn leaves
-the pictures already on the GPU moving, and one with nothing to show after 6
-seconds gives the turn to another hack in the run, never to test cards.
-Pictures arrive one at a time on the hack's `hold_secs` clock and the last
-`slots` stay on the GPU, so a hack can crossfade or show several at once.
+Picture hacks (Tier I) read only from `[saver] images` (a folder searched with
+its subfolders for JPEG, PNG and WebP) or `[saver.immich]` (mutually exclusive),
+and never capture the desktop (`ext-image-copy-capture` and `wlr-screencopy`
+are out of bounds: a grab would show open windows to anyone walking past).
+When neither source is set or has matching pictures they sit out of the
+rotation; asked for by name (`--hack`, Audition) with neither set they show
+generated test cards.
+
+`[saver.immich]` takes `url`, `key_command` (preferred, e.g. `["broker", "get",
+"IMMICH_API_KEY"]` in the public tier so the unattended saver does not pop a
+prompt), `api_key` (direct fallback), `people` (case-insensitive person names,
+matching any listed person), `albums` (case-insensitive album names, matching
+any listed album) and `favorites` (favorites-only toggle). When multiple filter
+types are set, all must match; only non-trashed timeline images are queried, and
+unmatched `people` or `albums` names never fall back to the unfiltered library.
+The read-only API key needs `asset.read`, `asset.view`, `person.read` (for
+`people`) and `album.read` (for `albums`). It fetches `size=preview` thumbnails,
+and keeps credentials, asset IDs and filenames out of logs and off the screen.
+
+Because a share or server can be slow or down, the daemon looks at the source on
+a thread of its own (every 5 minutes, every 30 seconds while it has nothing; for
+Immich, a single-item query) and takes the picture hacks in or out between runs.
+The saver shuffles the pool once per run and goes round it in that order, so no
+picture repeats until every one has had its turn, and it reads or fetches and
+decodes one picture ahead on a thread: a picture that won't open is skipped, a
+source that drops away mid-turn leaves the pictures already on the GPU moving,
+and one with nothing to show after 6 seconds gives the turn to another hack in
+the run, never to test cards. Pictures arrive one at a time on the hack's
+`hold_secs` clock and the last `slots` stay on the GPU, so a hack can crossfade
+or show several at once.
 
 ### The Departure Board
 
@@ -301,8 +315,9 @@ budget.
 
 `[bar]`, `[drawer]` and `[theme]` set where the drawer opens from, its size
 and its look; the rest is the idle line, holds, care, power and the saver
-(`hacks`, `skip`, `often`, `antialias`, which defaults to `true`, and
-`images`, the picture folder for the picture hacks, empty by default).
+(`hacks`, `skip`, `often`, `antialias`, which defaults to `true`, `images`, the
+picture folder for the picture hacks, and `[saver.immich]`, both empty by
+default).
 
 The rotation is `saver.hacks` (every hack when empty, in order) without
 `saver.skip`; each hack in `saver.often` takes a second turn half a round
@@ -331,8 +346,9 @@ defaults.
   reads a custom module's tooltip as Pango markup, so `bar` escapes it and
   sets the first line (the state and why) in bold.
 - `layover doctor`: one `ok`, `fail` or `info` line per check: the config
-  and its hacks, the picture folder, the daemon (a `status` request) and
-  `layover.service`, the compositor's `ext_idle_notifier_v1`, `zwlr_layer_shell_v1` and
+  and its hacks, the picture source (`[saver.immich]` with matching count and
+  any unmatched `people` or `albums` names, or `[saver] images`), the daemon (a
+  `status` request) and `layover.service`, the compositor's `ext_idle_notifier_v1`, `zwlr_layer_shell_v1` and
   `zwlr_output_power_manager_v1` (or `line.dark_command`), a Vulkan adapter,
   `pactl`, Hyprland's socket when `holds.inhibitors` is on, the lock and dark
   commands, the feeds, the waybar module, `layover-board` and GTK 4 with

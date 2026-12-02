@@ -123,10 +123,10 @@ Carousel, Esper, Bumps, AnalogTV.
 xscreensaver feeds these a grab of the desktop (`ext-image-copy-capture` or
 `wlr-screencopy` on Wayland), which would show open windows to anyone walking
 past. Layover never grabs the desktop: Tier I hacks read only from the
-picture folder `[saver] images` names, sit out of the rotation when it is
-unset, empty or out of reach, and still run through the care pass and the wear
-test. Guard's Lantern (after Spotlight) is the first, and the template for
-the rest.
+picture folder `[saver] images` or `[saver.immich]` (mutually exclusive), sit out
+of the rotation when unset, empty or out of reach, and still run through the
+care pass and the wear test. Guard's Lantern (after Spotlight) is the first,
+and the template for the rest.
 
 ### Picture hacks (Tier I)
 
@@ -135,16 +135,19 @@ fill })` and gets the `pic_*` helpers in `hacks/pictures.wgsl` in every
 function of its module (`hack`, `step_state` for a Tier S hack, `shape`,
 `mesh_instance` and `mesh_surface`). `hacks/guards-lantern.wgsl` is the reference; copy it.
 
-- **Where pictures come from.** `crates/layover-hacks/src/pictures.rs`
-  searches the folder and its subfolders for JPEG, PNG and WebP, shuffles
-  them once per run (no repeats until every one has had its turn), and decodes one ahead on a thread: turned upright from EXIF,
-  transparency on black, stretched to a square layer (2048 texels for up to
-  2 slots, 1024 up to 8, 512 above, never more than the canvas needs) with
+- **Where pictures come from.** `crates/layover-hacks/src/pictures.rs` and
+  `crates/layover-hacks/src/immich.rs` read either `[saver] images` (searched
+  with its subfolders for JPEG, PNG and WebP) or `[saver.immich]` (timeline
+  images filtered by `people`, `albums` and `favorites`, fetched as `preview`
+  thumbnails). Either source is shuffled once per run (no repeats until every
+  one has had its turn) and decoded one ahead on a thread: turned upright from
+  EXIF, transparency on black, stretched to a square layer (2048 texels for up
+  to 2 slots, 1024 up to 8, 512 above, never more than the canvas needs) with
   a mip chain, the real aspect kept beside it. The wear test, the drawer's
-  thumbnails and a picture hack asked for by name without a folder get six
+  thumbnails and a picture hack asked for by name without a source get six
   generated test cards instead: made-up landscapes (four in daylight, a dusk
   and a night; two portrait and one square), bright enough to measure honestly
-  and the same every time. A folder that is set but can't be read shows
+  and the same every time. A source that is set but can't be read shows
   nothing, and the saver gives the turn to another hack.
 - **How they arrive.** Pictures come one at a time, numbered from 0 at the
   start of the hack's turn. Picture `k` sits in slot `k % slots` until
@@ -170,7 +173,8 @@ What each family of image hacks needs from it:
 
 | hacks | slots | uses |
 |-------|-------|------|
-| Spotlight (Guard's Lantern), Zoom, Distort, Ripples, Twang, Rotzoomer, Bumps, Esper, AnalogTV, BlitSpin, Tessellimage | 2 | one picture warped or lit in the fragment, crossfading to the next |
+| `Guard's Lantern` (after Spotlight) | 5, `fill: true` | tiles up to 4 gallery bays side-by-side on ultrawides so portraits fit full height and landscapes pan inside their bay, crossfading one bay at a time |
+| Zoom, Distort, Ripples, Twang, Rotzoomer, Bumps, Esper, AnalogTV, BlitSpin, Tessellimage | 2 | one picture warped or lit in the fragment, crossfading to the next |
 | Decayscreen, Slip | 2 | Tier S: `step_state` seeds from `pic()` and lets the state decay and smear |
 | GLSlideshow | 2 | pan and zoom one picture, crossfade on `fade_secs` |
 | FlipScreen3D, Jigsaw | 2 | Tier M quads or pieces whose `mesh_surface` samples `pic()` at `in.uv` (or ray-cast in `hack()`) |
