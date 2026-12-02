@@ -122,6 +122,13 @@ fn far_meridian_globe() -> MeshData {
     mesh::sphere(144, 72)
 }
 
+/// Hive Wire: one bar per neighbor pair (three per slot of a 49 by 49
+/// axial grid) and one stud per slot.
+const HIVE_WIRE_DRAWS: &[MeshDraw] = &[
+    MeshDraw { mesh: MeshSource::Cube, instances: 49 * 49 * 3 },
+    MeshDraw { mesh: MeshSource::HexPrism, instances: 49 * 49 },
+];
+
 pub const HACKS: &[Hack] = &[
     Hack {
         id: "night-mail",
@@ -752,6 +759,20 @@ pub const HACKS: &[Hack] = &[
             cull: MeshCull::Back,
         }),
         source: include_str!("hacks/far-meridian.wgsl"),
+    },
+    Hack {
+        id: "hive-wire",
+        name: "Hive Wire",
+        about: "Glowing wires crawl cell to cell across a slowly turning honeycomb, branching out from a few sparks and fading behind their own front (after Hextrail by Jamie Zawinski).",
+        text_heavy: false,
+        hue_turn: true,
+        board: false,
+        raymarch: false,
+        feedback: None,
+        particles: None,
+        lines: None,
+        mesh: Some(Mesh { draws: HIVE_WIRE_DRAWS, cull: MeshCull::Back }),
+        source: include_str!("hacks/hive-wire.wgsl"),
     },
     Hack {
         id: "departure-board",
