@@ -96,99 +96,99 @@ text { white-space: pre; }
 <circle cx="84" cy="39" r="5" fill="#a3be8c" fill-opacity=".55"/>
 <text x="354.0" y="43.0" font-size="11" fill="#7c838e" font-weight="400" text-anchor="middle">zsh · ~/Sites/layover</text>
 <text x="52.0" y="66.0" font-size="12.5" fill="#88c0d0" font-weight="400" text-anchor="start">$ layover wear</text>
-<text x="52.0" y="84.0" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">night-mail       average 2.7%  dwell  7s  hottest  4.7%</text>
+<text x="52.0" y="84.0" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">night-mail       average 2.8%  dwell  9s  hottest  5.6%</text>
 <text x="385.0" y="84.0" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="92.9" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">frost-aurora     average 6.6%  dwell 13s  hottest 14.4%</text>
+<text x="52.0" y="92.9" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">frost-aurora     average 6.6%  dwell 17s  hottest 14.4%</text>
 <text x="385.0" y="92.9" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="101.7" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">signal-lamps     average 1.5%  dwell  9s  hottest  1.9%</text>
+<text x="52.0" y="101.7" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">signal-lamps     average 1.8%  dwell 11s  hottest  2.0%</text>
 <text x="385.0" y="101.7" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="110.6" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">starfield        average 0.1%  dwell  2s  hottest  0.2%</text>
+<text x="52.0" y="110.6" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">starfield        average 0.1%  dwell  7s  hottest  0.3%</text>
 <text x="385.0" y="110.6" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="119.4" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">menger-vault     average 7.7%  dwell  7s  hottest 12.0%</text>
+<text x="52.0" y="119.4" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">menger-vault     average 5.8%  dwell 14s  hottest 10.7%</text>
 <text x="385.0" y="119.4" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="128.3" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">quasi-lattice    average 3.5%  dwell  9s  hottest  4.0%</text>
+<text x="52.0" y="128.3" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">quasi-lattice    average 4.6%  dwell 12s  hottest  5.3%</text>
 <text x="385.0" y="128.3" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="137.1" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">ripple-tank      average 0.9%  dwell  0s  hottest  1.0%</text>
+<text x="52.0" y="137.1" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">ripple-tank      average 2.4%  dwell 10s  hottest  2.8%</text>
 <text x="385.0" y="137.1" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="146.0" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">moire-loom       average 1.9%  dwell  1s  hottest  4.5%</text>
+<text x="52.0" y="146.0" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">moire-loom       average 9.5%  dwell 15s  hottest 10.5%</text>
 <text x="385.0" y="146.0" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="154.8" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">julia-filigree   average 2.0%  dwell  5s  hottest  2.3%</text>
+<text x="52.0" y="154.8" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">julia-filigree   average 3.0%  dwell  9s  hottest  3.6%</text>
 <text x="385.0" y="154.8" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="163.7" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">prism-barrel     average 3.1%  dwell 10s  hottest  3.4%</text>
+<text x="52.0" y="163.7" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">prism-barrel     average 6.1%  dwell 13s  hottest  7.3%</text>
 <text x="385.0" y="163.7" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="172.5" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">helix-tunnel     average 4.7%  dwell  3s  hottest  5.5%</text>
+<text x="52.0" y="172.5" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">helix-tunnel     average 5.2%  dwell 10s  hottest  7.1%</text>
 <text x="385.0" y="172.5" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="181.4" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">pulsar-ridge     average 2.3%  dwell  3s  hottest  2.4%</text>
+<text x="52.0" y="181.4" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">pulsar-ridge     average 3.5%  dwell 10s  hottest  3.9%</text>
 <text x="385.0" y="181.4" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="190.2" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">truchet-weave    average 3.4%  dwell  2s  hottest  3.8%</text>
+<text x="52.0" y="190.2" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">truchet-weave    average 7.5%  dwell 13s  hottest  8.7%</text>
 <text x="385.0" y="190.2" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="199.1" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">voronoi-glass    average 4.2%  dwell  3s  hottest  4.4%</text>
+<text x="52.0" y="199.1" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">voronoi-glass    average 6.1%  dwell  8s  hottest  6.7%</text>
 <text x="385.0" y="199.1" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="207.9" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">apollonian-lace  average 3.6%  dwell  4s  hottest  3.8%</text>
+<text x="52.0" y="207.9" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">apollonian-lace  average 6.6%  dwell 10s  hottest  7.4%</text>
 <text x="385.0" y="207.9" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="216.8" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">marble-vein      average 4.1%  dwell  3s  hottest  4.3%</text>
+<text x="52.0" y="216.8" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">marble-vein      average 7.7%  dwell  8s  hottest  7.2%</text>
 <text x="385.0" y="216.8" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="225.6" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">flux-grid        average 7.6%  dwell  4s  hottest  9.2%</text>
+<text x="52.0" y="225.6" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">flux-grid        average 9.9%  dwell 13s  hottest 11.2%</text>
 <text x="385.0" y="225.6" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="234.5" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">lava-drift       average 7.1%  dwell  8s  hottest 10.3%</text>
+<text x="52.0" y="234.5" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">lava-drift       average 8.3%  dwell  9s  hottest 11.0%</text>
 <text x="385.0" y="234.5" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="243.3" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">klein-fold       average 4.2%  dwell  5s  hottest  9.9%</text>
+<text x="52.0" y="243.3" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">klein-fold       average 4.8%  dwell  9s  hottest 11.9%</text>
 <text x="385.0" y="243.3" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="252.2" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">reagent-bloom    average 7.1%  dwell 11s  hottest  8.2%</text>
+<text x="52.0" y="252.2" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">reagent-bloom    average 5.5%  dwell 10s  hottest  3.5%</text>
 <text x="385.0" y="252.2" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="261.0" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">fault-strata     average 4.4%  dwell 10s  hottest  5.0%</text>
+<text x="52.0" y="261.0" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">fault-strata     average 6.4%  dwell 16s  hottest  6.4%</text>
 <text x="385.0" y="261.0" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="269.9" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">ember-plume      average 3.9%  dwell  6s  hottest  4.4%</text>
+<text x="52.0" y="269.9" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">ember-plume      average 4.1%  dwell  9s  hottest  4.5%</text>
 <text x="385.0" y="269.9" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="278.7" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">spore-cloud      average 5.6%  dwell  6s  hottest  6.3%</text>
+<text x="52.0" y="278.7" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">spore-cloud      average 8.3%  dwell 12s  hottest  6.0%</text>
 <text x="385.0" y="278.7" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="287.6" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">crystal-reef     average 5.0%  dwell  6s  hottest  5.7%</text>
+<text x="52.0" y="287.6" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">crystal-reef     average 3.6%  dwell 12s  hottest  4.2%</text>
 <text x="385.0" y="287.6" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="296.4" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">flame-veil       average 4.9%  dwell  8s  hottest 11.7%</text>
+<text x="52.0" y="296.4" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">flame-veil       average 4.8%  dwell 11s  hottest 10.1%</text>
 <text x="385.0" y="296.4" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="305.3" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">star-shell       average 4.1%  dwell  5s  hottest  8.5%</text>
+<text x="52.0" y="305.3" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">star-shell       average 4.3%  dwell  7s  hottest  7.9%</text>
 <text x="385.0" y="305.3" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="314.1" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">tidal-spiral     average 3.9%  dwell 10s  hottest  9.3%</text>
+<text x="52.0" y="314.1" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">tidal-spiral     average 3.3%  dwell 10s  hottest  6.7%</text>
 <text x="385.0" y="314.1" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="323.0" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">silk-flurry      average 4.2%  dwell  5s  hottest 10.0%</text>
+<text x="52.0" y="323.0" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">silk-flurry      average 3.5%  dwell  7s  hottest  6.9%</text>
 <text x="385.0" y="323.0" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="331.8" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">fluid-beads      average 5.2%  dwell  6s  hottest  9.1%</text>
+<text x="52.0" y="331.8" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">fluid-beads      average 4.8%  dwell  7s  hottest  7.5%</text>
 <text x="385.0" y="331.8" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="340.7" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">silver-shoal     average 4.6%  dwell  6s  hottest  7.6%</text>
+<text x="52.0" y="340.7" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">silver-shoal     average 5.7%  dwell  7s  hottest  4.3%</text>
 <text x="385.0" y="340.7" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="349.5" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">wisp-swarm       average 5.7%  dwell 11s  hottest 12.5%</text>
+<text x="52.0" y="349.5" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">wisp-swarm       average 3.3%  dwell  9s  hottest  7.6%</text>
 <text x="385.0" y="349.5" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="358.4" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">ribbon-trace     average 2.1%  dwell  5s  hottest  4.5%</text>
+<text x="52.0" y="358.4" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">ribbon-trace     average 2.3%  dwell  7s  hottest  5.0%</text>
 <text x="385.0" y="358.4" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="367.2" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">cycloid-rose     average 0.7%  dwell  3s  hottest  2.3%</text>
+<text x="52.0" y="367.2" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">cycloid-rose     average 1.0%  dwell  6s  hottest  3.2%</text>
 <text x="385.0" y="367.2" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="376.1" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">hyper-cell       average 1.0%  dwell  2s  hottest  3.1%</text>
+<text x="52.0" y="376.1" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">hyper-cell       average 2.3%  dwell  6s  hottest  5.5%</text>
 <text x="385.0" y="376.1" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="384.9" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">phase-knot       average 0.6%  dwell  2s  hottest  2.1%</text>
+<text x="52.0" y="384.9" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">phase-knot       average 1.1%  dwell  5s  hottest  3.2%</text>
 <text x="385.0" y="384.9" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="393.8" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">conduit-run      average 1.5%  dwell 11s  hottest  3.8%</text>
+<text x="52.0" y="393.8" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">conduit-run      average 1.5%  dwell 15s  hottest  4.0%</text>
 <text x="385.0" y="393.8" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="402.6" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">valence-spin     average 0.4%  dwell  9s  hottest  1.8%</text>
+<text x="52.0" y="402.6" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">valence-spin     average 0.5%  dwell 10s  hottest  1.9%</text>
 <text x="385.0" y="402.6" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="411.5" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">facet-bloom      average 0.9%  dwell 12s  hottest  4.2%</text>
+<text x="52.0" y="411.5" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">facet-bloom      average 1.2%  dwell 16s  hottest  4.3%</text>
 <text x="385.0" y="411.5" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="420.3" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">far-meridian     average 0.9%  dwell 13s  hottest  1.6%</text>
+<text x="52.0" y="420.3" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">far-meridian     average 2.2%  dwell 16s  hottest  1.9%</text>
 <text x="385.0" y="420.3" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="429.2" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">hive-wire        average 0.9%  dwell  6s  hottest  1.5%</text>
+<text x="52.0" y="429.2" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">hive-wire        average 1.1%  dwell  9s  hottest  1.8%</text>
 <text x="385.0" y="429.2" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="438.0" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">gear-train       average 0.8%  dwell 17s  hottest  4.4%</text>
+<text x="52.0" y="438.0" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">gear-train       average 1.1%  dwell 15s  hottest  4.5%</text>
 <text x="385.0" y="438.0" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="446.9" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">guards-lantern   average 2.3%  dwell  8s  hottest  6.0%</text>
+<text x="52.0" y="446.9" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">guards-lantern   average 2.5%  dwell 10s  hottest  6.1%</text>
 <text x="385.0" y="446.9" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="455.7" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">departure-board  average 1.9%  dwell  8s  hottest  5.5%</text>
+<text x="52.0" y="455.7" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">departure-board  average 1.9%  dwell 13s  hottest  5.6%</text>
 <text x="385.0" y="455.7" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="464.6" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">cipher-rain      average 2.0%  dwell  2s  hottest  2.2%</text>
+<text x="52.0" y="464.6" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">cipher-rain      average 2.1%  dwell  7s  hottest  2.4%</text>
 <text x="385.0" y="464.6" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="473.4" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">dispatch-crawl   average 0.5%  dwell  2s  hottest  2.9%</text>
+<text x="52.0" y="473.4" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">dispatch-crawl   average 0.6%  dwell  6s  hottest  3.2%</text>
 <text x="385.0" y="473.4" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="482.3" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">word-drift       average 0.5%  dwell  4s  hottest  2.0%</text>
+<text x="52.0" y="482.3" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">word-drift       average 0.4%  dwell  9s  hottest  2.1%</text>
 <text x="385.0" y="482.3" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
-<text x="52.0" y="491.1" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">turntable        average 1.5%  dwell  9s  hottest  5.0%</text>
+<text x="52.0" y="491.1" font-size="9.736170212765959" fill="#c5c8c6" font-weight="400" text-anchor="start">turntable        average 1.3%  dwell 11s  hottest  5.2%</text>
 <text x="385.0" y="491.1" font-size="9.736170212765959" fill="#a3be8c" font-weight="700" text-anchor="start">passes</text>
 <text x="52.0" y="504.0" font-size="12.5" fill="#7c838e" font-weight="400" text-anchor="start">budget: average 12%, dwell 20s, hottest 25%, each color 40%</text>
 <g class="a" style="animation-name:k0;" opacity="0">
