@@ -67,11 +67,22 @@ fn turn(t: f32) -> Turn {
     return Turn(cur, prev, smoothstep(0.0, 0.6, u), smoothstep(0.4, 1.0, u));
 }
 
+fn half_view() -> vec2<f32> {
+    let half_h = EYE_Z * tan(FOV_Y * 0.5);
+    return vec2<f32>(half_h * aspect(), half_h);
+}
+
+// A solid's radius. Smaller on a canvas too narrow to wander across: full
+// size it would fill the width and light the same middle all along.
+fn solid_size() -> f32 {
+    return min(1.0, half_view().x / 2.6);
+}
+
 // The solid's path: a slow figure across whatever room the canvas leaves.
 fn wander(t: f32) -> vec3<f32> {
-    let half_h = EYE_Z * tan(FOV_Y * 0.5);
-    let half_w = half_h * aspect();
-    let room = vec2<f32>(max(half_w - 1.2, 0.0), max(half_h - 1.15, 0.0));
+    let half = half_view();
+    let size = solid_size();
+    let room = vec2<f32>(max(half.x - 1.2 * size, 0.0), max(half.y - 1.15 * size, 0.0));
     let ph = g.seed * TAU;
     return vec3<f32>(
         room.x * sin(t * 0.031 + ph),
@@ -109,7 +120,7 @@ fn mesh_instance(draw: u32, _inst: u32, t: f32) -> MeshInstance {
     if (scale <= 0.0) {
         return mesh_instance_none();
     }
-    let model = mesh_translate(wander(t)) * tumble(t) * mesh_scale(vec3<f32>(scale));
+    let model = mesh_translate(wander(t)) * tumble(t) * mesh_scale(vec3<f32>(scale * solid_size()));
     let col = class_color(fclass);
     return mesh_material(mesh_instance_mat(model, col), 0.42, 0.10, 0.30, col * 0.03);
 }
