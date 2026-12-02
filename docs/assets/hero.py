@@ -43,7 +43,7 @@ FONT = "JetBrains Mono, DejaVu Sans Mono, Menlo, Consolas, monospace"
 # The README's alt text says the same.
 ALT = (
     "A floating waybar of frosted pills over a desktop with a terminal, where layover wear lists every hack "
-    "passing rule one: Night Mail, Frost Aurora, Signal Lamps, Starfield, Menger Vault, Quasi Lattice, Ripple Tank, Moire Loom, Julia Filigree, Prism Barrel, Helix Tunnel, Pulsar Ridge, Truchet Weave, Voronoi Glass, Apollonian Lace, Marble Vein, Flux Grid, Lava Drift, Klein Fold, Reagent Bloom, Fault Strata, Ember Plume, Spore Cloud, Crystal Reef, Flame Veil, Star Shell, Tidal Spiral, Silk Flurry, Fluid Beads, Silver Shoal, Wisp Swarm, Ribbon Trace, Cycloid Rose, Hyper Cell, Phase Knot, Conduit Run, Valence Spin, Facet Bloom, Far Meridian, Hive Wire, Guard's Lantern, the Departure Board, Cipher Rain, Dispatch Crawl, Word Drift and Turntable with their average level, longest "
+    "passing rule one: Night Mail, Frost Aurora, Signal Lamps, Starfield, Menger Vault, Quasi Lattice, Ripple Tank, Moire Loom, Julia Filigree, Prism Barrel, Helix Tunnel, Pulsar Ridge, Truchet Weave, Voronoi Glass, Apollonian Lace, Marble Vein, Flux Grid, Lava Drift, Klein Fold, Reagent Bloom, Fault Strata, Ember Plume, Spore Cloud, Crystal Reef, Flame Veil, Star Shell, Tidal Spiral, Silk Flurry, Fluid Beads, Silver Shoal, Wisp Swarm, Ribbon Trace, Cycloid Rose, Hyper Cell, Phase Knot, Conduit Run, Valence Spin, Facet Bloom, Far Meridian, Hive Wire, Gear Train, Guard's Lantern, the Departure Board, Cipher Rain, Dispatch Crawl, Word Drift and Turntable with their average level, longest "
     "lit dwell and hottest area. Layover's lamp in the bar is a dim moon. A click on it springs the drawer out: "
     "the Now tab says Armed with the idle line drawn to scale, the saver at 15m and the lock and screens off at 1h, "
     "nothing holding it, holds of 30m to 4h, and the hacks up next with Start saver now and Skip; the Hacks tab is a "
@@ -128,6 +128,7 @@ HACK_ROWS = [
     ("Facet Bloom", "The uniform polyhedra, Platonic, Archimedean, snub and stellated, tumbling across the dark and each growing out of the last (after Polyhedra by Zvi Har'El and Jamie Zawinski).", "0.9%", "12s", "4.2%"),
     ("Far Meridian", "Procedural worlds turning through day and night as they drift across the dark: seas and cities, rust deserts, ice, ringed giants and lava (after GLPlanet by David Konerding).", "0.9%", "13s", "1.6%"),
     ("Hive Wire", "Glowing wires crawl cell to cell across a slowly turning honeycomb, branching out from a few sparks and fading behind their own front (after Hextrail by Jamie Zawinski).", "0.9%", "6s", "1.5%"),
+    ("Gear Train", "Involute gears meshing in an open trio, a planetary set and a compound train, tumbling slowly as they drift across the dark (after Gears by Jamie Zawinski, after Brian Paul's glxgears).", "0.8%", "17s", "4.4%"),
     ("Guard's Lantern", "A guard's lantern searches a dark platform, and a picture from your folder shows only where its light falls (after Spotlight by Rick Schultz).", "2.6%", "9s", "3.6%"),
     ("Departure Board", "Split-flap rows from the other tools on the desk: states and counts, never titles.", "1.9%", "8s", "5.5%"),
     ("Cipher Rain", "Strands of signal marks raining down columns at five depths as the camera drifts between them (after GLMatrix and XMatrix by Jamie Zawinski).", "2.0%", "2s", "2.2%"),
@@ -636,6 +637,7 @@ WEAR = [
     ("facet-bloom", "0.9%", "12s", " 4.2%"),
     ("far-meridian", "0.9%", "13s", " 1.6%"),
     ("hive-wire", "0.9%", " 6s", " 1.5%"),
+    ("gear-train", "0.8%", "17s", " 4.4%"),
     ("guards-lantern", "2.6%", " 9s", " 3.6%"),
     ("departure-board", "1.9%", " 8s", " 5.5%"),
     ("cipher-rain", "2.0%", " 2s", " 2.2%"),

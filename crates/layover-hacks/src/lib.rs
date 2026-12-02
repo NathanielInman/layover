@@ -155,6 +155,12 @@ const HIVE_WIRE_DRAWS: &[MeshDraw] = &[
     MeshDraw { mesh: MeshSource::HexPrism, instances: 49 * 49 },
 ];
 
+/// One of Gear Train's gears: its draws go one per size, in the order its
+/// WGSL names them, then the axles.
+const fn train_gear(teeth: u32, spokes: u32, internal: bool) -> MeshSource {
+    MeshSource::Involute(GearSpec { teeth, width: 4.0, spokes, internal })
+}
+
 pub const HACKS: &[Hack] = &[
     Hack {
         id: "night-mail",
@@ -839,6 +845,31 @@ pub const HACKS: &[Hack] = &[
         mesh: Some(Mesh { draws: HIVE_WIRE_DRAWS, cull: MeshCull::Back }),
         pictures: None,
         source: include_str!("hacks/hive-wire.wgsl"),
+    },
+    Hack {
+        id: "gear-train",
+        name: "Gear Train",
+        about: "Involute gears meshing in an open trio, a planetary set and a compound train, tumbling slowly as they drift across the dark (after Gears by Jamie Zawinski, after Brian Paul's glxgears).",
+        text_heavy: false,
+        hue_turn: true,
+        board: false,
+        raymarch: false,
+        feedback: None,
+        particles: None,
+        lines: None,
+        mesh: Some(Mesh {
+            draws: &[
+                MeshDraw { mesh: train_gear(12, 0, false), instances: 2 },
+                MeshDraw { mesh: train_gear(18, 3, false), instances: 4 },
+                MeshDraw { mesh: train_gear(24, 4, false), instances: 2 },
+                MeshDraw { mesh: train_gear(36, 5, false), instances: 2 },
+                MeshDraw { mesh: train_gear(54, 0, true), instances: 1 },
+                MeshDraw { mesh: MeshSource::Cylinder, instances: 4 },
+            ],
+            cull: MeshCull::Back,
+        }),
+        pictures: None,
+        source: include_str!("hacks/gear-train.wgsl"),
     },
     Hack {
         id: "guards-lantern",
