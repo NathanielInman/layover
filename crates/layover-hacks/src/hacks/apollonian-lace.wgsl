@@ -188,7 +188,9 @@ fn hack(p: vec2<f32>, t: f32) -> vec3<f32> {
     // Shallow irrational drift keeps perpendicular velocity high across circular arc tangents.
     let drift = vec2<f32>(0.062, 0.026) * t + vec2<f32>(g.seed * 13.7, g.seed * 8.3);
     let S = 0.88 + 0.04 * sin(t * 0.019 + g.seed * 4.1);
-    let q = (rot2(rot) * (p - mid) - drift) / S;
+    // Only the view breathes. Scaling the drift too, which grows without end,
+    // would swing it faster and faster and at times hold it still.
+    let q = rot2(rot) * (p - mid) / S - drift / 0.88;
 
     let hc = hex_cell(q);
     let local_hex = hc.xy;

@@ -69,7 +69,9 @@ fn hack(p: vec2<f32>, t: f32) -> vec3<f32> {
     // Shallow irrational drift keeps perpendicular velocity high across arbitrary edge angles.
     let drift = vec2<f32>(0.058, 0.024) * t + vec2<f32>(g.seed * 11.3, g.seed * 7.1);
     let scale = 3.25 + 0.25 * sin(t * 0.021 + g.seed * 3.1);
-    let q = (rot2(rot) * (p - mid) - drift) * scale;
+    // Only the view breathes. Scaling the drift too, which grows without end,
+    // would swing it faster and faster and at times hold it still.
+    let q = rot2(rot) * (p - mid) * scale - drift * 3.25;
     let w_scale = 1.0 / scale;
 
     // Pass 1: exact 4x4 grid search around `q` to locate the winning Voronoi cell.

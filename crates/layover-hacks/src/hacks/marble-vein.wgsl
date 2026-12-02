@@ -141,7 +141,9 @@ fn eval_marble(
     let w_rings = sw.y;
     let w_agate = sw.z;
 
-    let q0 = (rot2(rot) * (p - mid) - drift) * base_scale;
+    // Only the view breathes. Scaling the drift too, which grows without end,
+    // would swing it faster and faster and at times hold it still.
+    let q0 = rot2(rot) * (p - mid) * base_scale - drift * 1.48;
 
     // Stage 1: broad incompressible curl advection rolling large ink plumes.
     let s1 = 0.80;
@@ -168,7 +170,7 @@ fn eval_marble(
     // are measured from the bath's own moving origin: from a fixed one they
     // would climb without end, and fading between them and the rings would
     // run through all of that in one change and flash.
-    let local = q2 + drift * base_scale;
+    let local = q2 + drift * 1.48;
     let strata_n = fbm_grad(q2 * 1.10 + vec2<f32>(t * 0.029, -t * 0.025) + vec2<f32>(g.seed * 9.1, 2.3)).x;
     let strata_amp = 0.42 * w_ebru + 0.60 * w_rings + 0.86 * w_agate;
     let strata_val = local.x * 0.58 + local.y * 0.96 + strata_amp * (strata_n - 0.5);
