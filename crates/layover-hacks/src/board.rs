@@ -10,6 +10,14 @@ use layover_core::feeds::{Row, Tone};
 
 /// Every character the board can show; anything else is a space.
 pub const CHARSET: &str = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:·-./%";
+/// Punctuation only the text hacks write, after the board's glyphs so the
+/// board never shows it.
+pub const TEXT_EXTRA: &str = ",'!?";
+/// Where the rain's own script starts in the font, and how many marks it
+/// has: an original set of signal marks drawn for Layover, not any real
+/// alphabet.
+pub const RAIN_FIRST: usize = 47;
+pub const RAIN_GLYPHS: usize = 24;
 
 /// Cells across: TIME 5, WHAT 22, FROM 10, STATUS 10, and a space between.
 pub const COLS: usize = 50;
@@ -36,7 +44,7 @@ fn tone_code(t: Tone) -> u32 {
 
 /// Rows of 5 bits, top first, most significant bit on the left.
 #[rustfmt::skip]
-const FONT: [[u8; 7]; 43] = [
+const FONT: [[u8; 7]; RAIN_FIRST + RAIN_GLYPHS] = [
     [0, 0, 0, 0, 0, 0, 0], // space
     [0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001], // A
     [0b11110, 0b10001, 0b10001, 0b11110, 0b10001, 0b10001, 0b11110], // B
@@ -80,13 +88,45 @@ const FONT: [[u8; 7]; 43] = [
     [0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b01100, 0b01100], // .
     [0b00000, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b00000], // /
     [0b11000, 0b11001, 0b00010, 0b00100, 0b01000, 0b10011, 0b00011], // %
+    // TEXT_EXTRA
+    [0b00000, 0b00000, 0b00000, 0b00000, 0b01100, 0b00100, 0b01000], // ,
+    [0b01100, 0b00100, 0b01000, 0b00000, 0b00000, 0b00000, 0b00000], // '
+    [0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00000, 0b00100], // !
+    [0b01110, 0b10001, 0b00001, 0b00010, 0b00100, 0b00000, 0b00100], // ?
+    // The rain's signal marks.
+    [0b00100, 0b11111, 0b00100, 0b00100, 0b01110, 0b00100, 0b00100], // lamp post
+    [0b10000, 0b11100, 0b10011, 0b10000, 0b10000, 0b10000, 0b10000], // signal arm
+    [0b00100, 0b00100, 0b01010, 0b10001, 0b00100, 0b00100, 0b00100], // fork
+    [0b11110, 0b00010, 0b00010, 0b00110, 0b01010, 0b10010, 0b00010], // hook
+    [0b11111, 0b10001, 0b10001, 0b11111, 0b00100, 0b00100, 0b11111], // gate
+    [0b00011, 0b00010, 0b00110, 0b00100, 0b01100, 0b01000, 0b11000], // stair
+    [0b11100, 0b10000, 0b10110, 0b10010, 0b10000, 0b10000, 0b11100], // bracket
+    [0b10001, 0b01010, 0b00100, 0b01010, 0b10001, 0b00000, 0b11111], // crossing
+    [0b10101, 0b10101, 0b11111, 0b00100, 0b00100, 0b00100, 0b01110], // trident
+    [0b11110, 0b00100, 0b01000, 0b11110, 0b00100, 0b01000, 0b10000], // zigzag
+    [0b11111, 0b00001, 0b01101, 0b01001, 0b01001, 0b00001, 0b00011], // frame
+    [0b00100, 0b01110, 0b10101, 0b10101, 0b01110, 0b00100, 0b01110], // lantern
+    [0b01010, 0b11111, 0b01010, 0b01010, 0b11111, 0b01010, 0b01010], // rails
+    [0b00001, 0b00011, 0b00101, 0b01001, 0b11111, 0b00001, 0b00001], // wedge
+    [0b11111, 0b10000, 0b10111, 0b10101, 0b10001, 0b11111, 0b00000], // coil
+    [0b00100, 0b01110, 0b00100, 0b00100, 0b10101, 0b01110, 0b00100], // anchor
+    [0b10000, 0b10000, 0b10010, 0b10010, 0b11110, 0b00010, 0b00010], // corner
+    [0b10000, 0b11100, 0b11110, 0b11100, 0b10000, 0b10000, 0b10000], // flag
+    [0b00000, 0b11111, 0b00100, 0b11111, 0b00100, 0b00100, 0b00100], // sleepers
+    [0b01000, 0b10101, 0b00010, 0b01000, 0b10101, 0b00010, 0b00000], // waves
+    [0b01110, 0b01010, 0b01110, 0b00100, 0b00110, 0b00100, 0b00110], // key
+    [0b10001, 0b10001, 0b01110, 0b00000, 0b01110, 0b00100, 0b00100], // bowl
+    [0b11011, 0b01010, 0b01110, 0b00100, 0b01110, 0b01010, 0b11011], // spool
+    [0b11111, 0b00100, 0b10101, 0b10101, 0b10101, 0b00100, 0b11111], // ladder
 ];
 
-/// The font as a WGSL constant, for hacks that draw text.
+/// The font as a WGSL constant, for hacks that draw text, with where the
+/// rain's marks sit in it.
 pub fn font_wgsl() -> String {
     let words: Vec<String> = FONT.iter().flatten().map(|b| format!("{b}u")).collect();
     format!(
-        "const FONT: array<u32, {}> = array<u32, {}>({});\n",
+        "const FONT: array<u32, {}> = array<u32, {}>({});\n\
+         const RAIN_FIRST: u32 = {RAIN_FIRST}u;\nconst RAIN_GLYPHS: u32 = {RAIN_GLYPHS}u;\n",
         words.len(),
         words.len(),
         words.join(", ")
@@ -101,6 +141,13 @@ pub fn glyph_rows(c: char) -> [u8; 7] {
 
 fn glyph(c: char) -> u32 {
     CHARSET.chars().position(|g| g == c.to_ascii_uppercase()).unwrap_or(0) as u32
+}
+
+/// A character's glyph for the text hacks: the board's charset and
+/// `TEXT_EXTRA`. `None` for anything the font cannot draw.
+pub fn text_glyph(c: char) -> Option<u32> {
+    let c = c.to_ascii_uppercase();
+    CHARSET.chars().chain(TEXT_EXTRA.chars()).position(|g| g == c).map(|i| i as u32)
 }
 
 /// What the shader reads: sizes, change times, then the cells.
@@ -194,8 +241,23 @@ mod tests {
 
     #[test]
     fn the_font_covers_the_charset() {
-        assert_eq!(FONT.len(), CHARSET.chars().count());
+        let text = CHARSET.chars().count() + TEXT_EXTRA.chars().count();
+        assert_eq!(text, RAIN_FIRST);
+        assert_eq!(FONT.len(), RAIN_FIRST + RAIN_GLYPHS);
         assert!(FONT.iter().flatten().all(|r| *r < 32));
+        assert_eq!(glyph(','), 0, "the board still shows only its own charset");
+        assert_eq!(text_glyph('?'), Some(46));
+        assert_eq!(text_glyph('a'), text_glyph('A'));
+        assert_eq!(text_glyph('~'), None);
+    }
+
+    #[test]
+    fn every_glyph_past_the_space_is_drawn_and_the_rain_marks_differ() {
+        assert!(FONT[1..].iter().all(|g| g.iter().any(|r| *r != 0)));
+        let rain = &FONT[RAIN_FIRST..];
+        for (i, g) in rain.iter().enumerate() {
+            assert!(FONT[..i + RAIN_FIRST].iter().all(|o| o != g), "rain mark {i} repeats a glyph");
+        }
     }
 
     #[test]
