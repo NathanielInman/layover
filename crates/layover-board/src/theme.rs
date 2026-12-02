@@ -161,20 +161,18 @@ impl Palette {
         self.on_panel(base).into_iter().map(|s| over(c.with_alpha(share), s)).collect()
     }
 
-    /// What text in the state color `c` sits on: its own chip, a hold
-    /// button under the pointer, the loosened card and the picked weight.
+    /// What text in the state color `c` sits on: also its own chip and the
+    /// loosened card.
     pub fn under_state(&self, c: Rgba) -> Vec<Rgba> {
         let mut out = self.surfaces();
-        for (base, share) in
-            [("lo_panel", 0.15), ("lo_tile", 0.15), ("lo_panel", 0.05), ("lo_well", 0.2)]
-        {
-            out.extend(self.tinted(base, c, share));
+        for share in [0.15, 0.05] {
+            out.extend(self.tinted("lo_panel", c, share));
         }
         out
     }
 
     /// What plain text sits on: also hovered buttons and the tints of
-    /// picked chips and weights.
+    /// picked chips and weights and of a hold button under the pointer.
     pub fn under_fg(&self) -> Vec<Rgba> {
         let mut out = self.surfaces();
         out.extend(self.on_panel("lo_tile_hover"));
@@ -182,6 +180,8 @@ impl Palette {
             ("lo_panel", "lo_accent", 0.16),
             ("lo_panel", "lo_held", 0.05),
             ("lo_well", "lo_bad", 0.22),
+            ("lo_well", "lo_held", 0.2),
+            ("lo_tile", "lo_held", 0.15),
         ] {
             out.extend(self.tinted(base, self.get(token), share));
         }
@@ -255,6 +255,7 @@ pub fn palette(bar: Option<&BarTheme>, cfg: &Config) -> Palette {
                 p.set("lo_idle", fg.mix(bg, 0.55));
                 p.set("lo_tile", bg.mix(fg, 0.05));
                 p.set("lo_tile_border", bg.mix(fg, 0.12));
+                p.set("lo_border", bg.mix(fg, 0.25));
                 p.set("lo_tile_hover", bg.mix(fg, 0.1));
             }
         }

@@ -102,7 +102,7 @@ window.layover entry {
   box-shadow: none;
 }
 window.layover entry:focus-within { outline: 2px solid @lo_accent; outline-offset: -1px; }
-window.layover entry > text > placeholder { color: @lo_dim; }
+window.layover entry > text > placeholder { color: @lo_dim; opacity: 1; }
 window.layover entry > image { color: @lo_dim; }
 
 /* ---- cards ---- */
@@ -136,6 +136,7 @@ window.layover entry > image { color: @lo_dim; }
 .about { color: @lo_dim; font-size: 11.5px; }
 .pass { color: @lo_ok; font-weight: bold; font-size: 11px; }
 .fail { color: @lo_bad; font-weight: bold; font-size: 11px; }
+.stale { color: @lo_held; font-weight: bold; font-size: 11px; }
 .showing { color: @lo_accent; font-size: 10.5px; font-weight: bold; }
 
 /* ---- history ---- */
@@ -202,11 +203,22 @@ button.chip.on { background: alpha(@lo_accent, 0.16); border-color: alpha(@lo_ac
 .seg button.on { background: @lo_tile_hover; color: @lo_fg; font-weight: bold; }
 .seg.wide button { padding: 6px 0; font-size: 11.5px; }
 .seg button.on.never { background: alpha(@lo_bad, 0.22); }
-.seg button.on.often { background: alpha(@lo_held, 0.2); color: @lo_held; }
+.seg button.on.often { background: alpha(@lo_held, 0.2); }
 .count { font-size: 11px; }
 .small { font-size: 11px; }
 .empty-note { padding: 18px 4px; font-size: 12px; }
 .card.hack { padding: 6px; }
+button.open {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  color: inherit;
+  font-weight: normal;
+  min-height: 0;
+  min-width: 0;
+  padding: 0;
+  border-radius: 7px;
+}
 .thumb { background: #000; border-radius: 7px; }
 .thumb.empty { background: @lo_well; }
 .big-thumb { border-radius: 10px; }
@@ -231,12 +243,13 @@ button.star {
   box-shadow: none;
   min-height: 0;
   min-width: 0;
-  padding: 5px;
+  padding: 1px 6px;
   border-radius: 7px;
   color: @lo_idle;
+  font-size: 17px;
 }
 button.star:hover { background: @lo_tile_hover; color: @lo_fg; }
-button.star:disabled { -gtk-icon-filter: none; }
+button.star:disabled { color: @lo_idle; }
 button.star:checked { color: @lo_held; background: transparent; }
 .sheet-name { font-size: 20px; font-weight: bold; }
 .meter { font-size: 11.5px; }
@@ -270,7 +283,7 @@ button.star:checked { color: @lo_held; background: transparent; }
   font-size: 11.5px;
 }
 .hold-chips button:disabled { color: @lo_idle; background: transparent; border-style: dashed; }
-.hold-chips button:hover { background: alpha(@lo_held, 0.15); color: @lo_held; }
+.hold-chips button:hover { background: alpha(@lo_held, 0.15); border-color: @lo_held; }
 .later { opacity: 0.7; }
 .next-name { font-size: 12px; font-weight: bold; }
 
