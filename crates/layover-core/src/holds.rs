@@ -17,6 +17,40 @@ pub struct HoldSnapshot {
     pub on_air: bool,
     /// Timetable says a meeting is soon or starting (the line).
     pub meeting_soon: bool,
+    /// A source that should have answered and didn't (`pactl`, Hyprland), so
+    /// what it would say is unknown.
+    pub unreadable: Option<String>,
+}
+
+/// How many readings in a row may fail before what can't be read stops
+/// holding the line (a reading a minute while a station waits).
+pub const UNREADABLE_LIMIT: u32 = 3;
+
+/// Counts the readings in a row that a source failed. Not knowing holds the
+/// saver and the dark for a few minutes, then lets them go: a sound server
+/// that is restarting must not read as "nothing is playing", and one that
+/// never comes back must not keep the panel lit.
+#[derive(Clone, Debug, Default)]
+pub struct Outage {
+    fails: u32,
+}
+
+impl Outage {
+    /// Takes one reading's result. True while it should hold the line.
+    pub fn read(&mut self, ok: bool) -> bool {
+        self.fails = if ok { 0 } else { self.fails.saturating_add(1) };
+        self.fails > 0 && self.fails <= UNREADABLE_LIMIT
+    }
+
+    /// True on the first failure, to log an outage once.
+    pub fn began(&self) -> bool {
+        self.fails == 1
+    }
+}
+
+/// `{"locked": true}` from Hyprland's `j/locked` request.
+pub fn session_locked(json: &str) -> Option<bool> {
+    serde_json::from_str::<serde_json::Value>(json).ok()?.get("locked")?.as_bool()
 }
 
 #[derive(Deserialize)]
@@ -111,6 +145,25 @@ mod tests {
         );
         let meter_only = r#"[{"corked":false,"mute":false,"properties":{"media.name":"Peak detect","stream.monitor":"true"}}]"#;
         assert!(!mic_recording(meter_only).unwrap());
+    }
+
+    #[test]
+    fn an_outage_holds_for_a_few_readings_and_no_longer() {
+        let mut o = Outage::default();
+        assert!(!o.read(true));
+        assert_eq!(
+            [o.read(false), o.read(false), o.read(false), o.read(false)],
+            [true, true, true, false]
+        );
+        assert!(!o.read(true));
+        assert!(o.read(false) && o.began());
+    }
+
+    #[test]
+    fn hyprland_says_whether_the_session_is_locked() {
+        assert_eq!(session_locked("{\n    \"locked\": false\n}"), Some(false));
+        assert_eq!(session_locked("{\"locked\": true}"), Some(true));
+        assert_eq!(session_locked("unknown request"), None);
     }
 
     #[test]

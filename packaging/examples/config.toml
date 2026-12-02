@@ -30,8 +30,17 @@ lock = "dark"
 # panel for longer; "off" keeps it there until you come back.
 locked_dark = "1m"
 
-# The program that locks the session.
+# The program that locks the session. hyprlock needs its own config
+# (~/.config/hypr/hyprlock.conf): without one it exits and nothing locks.
+# Layover counts the session as locked only once the lock is up, tries again
+# when it fails, and says so on the lamp.
 lock_command = ["hyprlock"]
+
+# Lock before the machine sleeps, and wait for the lock to be up. Not used
+# while lock is "off". `loginctl lock-session` runs lock_command either way.
+# WARNING: false leaves the session open when the machine wakes, unless
+# something else locks it.
+lock_before_sleep = true
 
 # Only used when the compositor lacks wlr-output-power-management: commands
 # that turn the screens off and back on. Hyprland 0.55 and later, for example:
@@ -53,8 +62,10 @@ ignore = ["com.t3tools.T3Code"]
 # the dark.
 mic = true
 
-# What playing audio holds: "dark" (the screens stay on, but the saver still
-# runs), "all", or "off".
+# What playing audio holds: "dark" (the screens stay on, but the saver and
+# the lock still run), "all" (the lock too), or "off". A lock screen goes off
+# after locked_dark whatever plays: it doesn't move. So with lock = "dark" a
+# desk with music playing locks at `dark` and goes off locked_dark later.
 # WARNING: "all" leaves your desktop sitting still on the panel for as long
 # as music plays.
 audio = "dark"

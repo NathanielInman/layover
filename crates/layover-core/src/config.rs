@@ -33,6 +33,8 @@ pub struct Line {
     pub lock: LockAt,
     pub locked_dark: Span,
     pub lock_command: Vec<String>,
+    /// Lock before the machine sleeps (logind's PrepareForSleep).
+    pub lock_before_sleep: bool,
     pub dark_command: Vec<String>,
     pub wake_command: Vec<String>,
 }
@@ -45,6 +47,7 @@ impl Default for Line {
             lock: LockAt::Dark,
             locked_dark: Span::mins(1),
             lock_command: vec!["hyprlock".into()],
+            lock_before_sleep: true,
             dark_command: vec![],
             wake_command: vec![],
         }
@@ -495,6 +498,64 @@ impl Config {
         Ok(cfg)
     }
 
+    /// As much of a broken config as can be used: every key that is fine on
+    /// its own, and what was wrong with the rest. A typo must cost one
+    /// setting, never the saver, the lock and the dark.
+    pub fn salvage(text: &str) -> (Config, Vec<String>) {
+        let first = |e: anyhow::Error| {
+            let text = format!("{e:#}");
+            // toml says why, then where; the key is already named.
+            text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default().to_string()
+        };
+        let table: toml::Table = match text.parse() {
+            Ok(t) => t,
+            Err(e) => return (Config::default(), vec![e.message().to_string()]),
+        };
+        let parse = |t: &toml::Table| -> Result<Config> {
+            let cfg: Config = t.clone().try_into()?;
+            cfg.validate()?;
+            Ok(cfg)
+        };
+        let mut good = toml::Table::new();
+        let mut problems = Vec::new();
+        for (section, value) in table {
+            let toml::Value::Table(keys) = value else {
+                problems.push(format!("{section}: not a section Layover knows"));
+                continue;
+            };
+            for (key, value) in keys {
+                let mut with = good.clone();
+                with.entry(section.clone())
+                    .or_insert_with(|| toml::Value::Table(Default::default()))
+                    .as_table_mut()
+                    .expect("sections are tables")
+                    .insert(key.clone(), value);
+                match parse(&with) {
+                    Ok(_) => good = with,
+                    Err(e) => problems.push(format!("{section}.{key}: {}", first(e))),
+                }
+            }
+        }
+        (parse(&good).unwrap_or_default(), problems)
+    }
+
+    /// Reads the config at `path`, or as much of it as can be used.
+    pub fn load_or_salvage(path: &Path) -> (Config, Vec<String>) {
+        match Config::load(path) {
+            Ok(c) => (c, vec![]),
+            Err(_) => match std::fs::read_to_string(path) {
+                Ok(text) => {
+                    let (cfg, mut problems) = Config::salvage(&text);
+                    if problems.is_empty() {
+                        problems.push("it can't be read as a whole".into());
+                    }
+                    (cfg, problems)
+                }
+                Err(e) => (Config::default(), vec![e.to_string()]),
+            },
+        }
+    }
+
     /// Refuse values Layover cannot run with. Values that are merely risky
     /// pass here and show up in [`Config::loosened`].
     pub fn validate(&self) -> Result<()> {
@@ -770,7 +831,7 @@ impl Config {
             && l >= d
         {
             out.push(format!(
-                "line.lock ({}) is not before line.dark ({}); the session locks when the screens go off.",
+                "line.lock ({}) is not before line.dark ({}); the session locks only after the screens have gone off.",
                 self.line.lock, self.line.dark
             ));
         }
@@ -823,6 +884,27 @@ mod tests {
     use super::*;
 
     const SHIPPED: &str = include_str!("../../../packaging/examples/config.toml");
+
+    #[test]
+    fn a_broken_config_keeps_every_key_that_is_fine() {
+        let (cfg, problems) = Config::salvage(
+            "[line]\nsaver = \"5m\"\ndark = \"soon\"\nlock = \"off\"\nlock_command = []\n\
+             [care]\nmax_drive = 7.0\nmax_average = 0.1\n[power]\nfsp = 10\n[nope]\nx = 1\n",
+        );
+        assert_eq!(cfg.line.saver, Span::mins(5));
+        assert_eq!(cfg.line.dark, Config::default().line.dark);
+        assert_eq!(cfg.line.lock, LockAt::Off);
+        assert_eq!(cfg.care.max_drive, 0.60, "a value out of range is not taken");
+        assert_eq!(cfg.care.max_average, 0.1);
+        let keys: Vec<&str> = problems.iter().map(|p| p.split(':').next().unwrap()).collect();
+        assert_eq!(keys.len(), 4, "{problems:?}");
+        for k in ["line.dark", "care.max_drive", "power.fsp", "nope.x"] {
+            assert!(keys.contains(&k), "{k} in {problems:?}");
+        }
+        let (cfg, problems) = Config::salvage("[line\nsaver =");
+        assert_eq!(cfg, Config::default());
+        assert_eq!(problems.len(), 1);
+    }
 
     #[test]
     fn shipped_example_is_the_defaults() {

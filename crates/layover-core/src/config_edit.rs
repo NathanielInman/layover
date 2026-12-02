@@ -90,6 +90,11 @@ pub fn write(path: &Path, text: &str) -> Result<()> {
     }
     let tmp = real.with_extension("toml.tmp");
     std::fs::write(&tmp, text).with_context(|| format!("writing {}", tmp.display()))?;
+    // A private config (it may hold an API key) stays private.
+    if let Ok(m) = std::fs::metadata(&real) {
+        std::fs::set_permissions(&tmp, m.permissions())
+            .with_context(|| format!("writing {}", tmp.display()))?;
+    }
     std::fs::rename(&tmp, &real).with_context(|| format!("writing {}", real.display()))
 }
 

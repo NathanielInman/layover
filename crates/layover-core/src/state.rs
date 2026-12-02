@@ -12,7 +12,7 @@ use crate::config::{AudioHold, Config, LockAt};
 use crate::holds::HoldSnapshot;
 use crate::lamp::Lamp;
 use crate::span::{Span, format_duration};
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::Duration;
 
 /// A point on the idle line. `LockedDark` is the short timeout that turns the
@@ -45,6 +45,21 @@ pub enum Event {
     Resumed,
     /// The saver process ended on its own (input dismissed it, or it failed).
     SaverExited,
+    /// The lock came up: its program is running, or the compositor says the
+    /// session is locked.
+    LockConfirmed,
+    /// The lock command failed, or the lock crashed, and why.
+    LockFailed { why: String },
+    /// Whether the session is locked, read away from a station.
+    LockSeen { locked: bool },
+    /// Something else asked for the lock (`loginctl lock-session`).
+    LockAsked,
+    /// The machine is about to sleep.
+    Sleep,
+    /// Every output was off when the daemon started.
+    FoundDark,
+    /// An output appeared, or one refused to change its power.
+    OutputAdded,
     /// `layover hold`: hold the line for this many seconds.
     Hold { secs: u64 },
     /// `layover hold +15m` or `-15m`: lengthen or shorten your hold; one
@@ -98,6 +113,34 @@ const TWO_DAYS: u64 = 2 * 86_400;
 /// The lamp counts down to the saver over its last this many seconds.
 pub const COUNTDOWN: u64 = 5 * 60;
 
+/// The longest hold: anything longer is this long.
+pub const MAX_HOLD: u64 = 30 * 86_400;
+
+/// A saver that ran this long was working; one that ends sooner, again and
+/// again, is failing.
+const STEADY: u64 = 60;
+
+/// After this many short runs in a row the lamp says the saver is failing.
+const SAVER_FAILS: u32 = 3;
+
+/// An output that came back while the screens are off gets this long to
+/// settle before it is turned off again.
+const SETTLE: u64 = 3;
+
+/// How many times one dark turns outputs off again: a panel that wakes
+/// itself over and over must not be toggled all night.
+const REASSERTS: u32 = 5;
+
+/// Seconds before trying again after the nth failure in a row.
+fn backoff(n: u32) -> u64 {
+    match n {
+        0 | 1 => 5,
+        2 => 15,
+        3 => 30,
+        _ => RETRY_SECS,
+    }
+}
+
 /// How many transitions the history keeps.
 pub const HISTORY: usize = 50;
 
@@ -120,6 +163,7 @@ struct Rules {
     inhibitors: bool,
     hold_on_air: bool,
     hold_meeting: bool,
+    lock_before_sleep: bool,
     locked_dark: Option<u64>,
     saver_span: Span,
     dark_span: Span,
@@ -136,6 +180,19 @@ pub struct Model {
     rules: Rules,
     phase: Phase,
     locked: bool,
+    /// The lock was asked for, with why, and has not come up yet.
+    locking: Option<String>,
+    lock_fails: u32,
+    lock_retry_at: Option<u64>,
+    /// When the running saver was started, and how many short runs in a row
+    /// ended on their own.
+    saver_since: Option<u64>,
+    saver_fails: u32,
+    /// When to turn the screens off again, and how often this dark did.
+    reassert_at: Option<u64>,
+    reasserts: u32,
+    /// What is broken, by what it is, for the lamp and the drawer.
+    troubles: BTreeMap<&'static str, String>,
     pending: BTreeSet<Station>,
     held_by: Option<String>,
     manual_until: Option<u64>,
@@ -170,6 +227,7 @@ impl Model {
                 inhibitors: cfg.holds.inhibitors,
                 hold_on_air: cfg.feeds.hold_on_air,
                 hold_meeting: cfg.feeds.hold_meeting,
+                lock_before_sleep: cfg.line.lock_before_sleep,
                 locked_dark: match cfg.line.locked_dark {
                     Span::After(d) => Some(d.as_secs()),
                     Span::Off => None,
@@ -196,6 +254,14 @@ impl Model {
             },
             phase: Phase::Active,
             locked: false,
+            locking: None,
+            lock_fails: 0,
+            lock_retry_at: None,
+            saver_since: None,
+            saver_fails: 0,
+            reassert_at: None,
+            reasserts: 0,
+            troubles: BTreeMap::new(),
             pending: BTreeSet::new(),
             held_by: None,
             manual_until: None,
@@ -305,6 +371,7 @@ impl Model {
             "saver" => "Saver running",
             "dark" => "Screens off",
             "held" => "Held",
+            _ if !self.troubles.is_empty() => "Needs a look",
             _ => "Armed",
         };
         Snapshot {
@@ -380,13 +447,22 @@ impl Model {
         }
         if h.audio {
             match self.rules.audio {
-                AudioHold::All => out.push(view("Audio is playing".into(), all)),
+                AudioHold::All => out.push(view(
+                    "Audio is playing".into(),
+                    "Holds the saver, the lock and the dark. A lock screen still goes dark.",
+                )),
                 AudioHold::Dark => out.push(view(
                     "Audio is playing".into(),
-                    "Holds the dark only: the saver still runs, so a still desktop never sits on the panel.",
+                    "Holds the dark only: the saver and the lock still run, and a lock screen still goes dark.",
                 )),
                 AudioHold::Off => {}
             }
+        }
+        if let Some(what) = &h.unreadable {
+            out.push(view(
+                format!("{what} is not answering"),
+                "Holds the saver and the dark for a few minutes, in case it is busy.",
+            ));
         }
         out
     }
@@ -422,6 +498,29 @@ impl Model {
         self.locked
     }
 
+    /// True between asking for the lock and hearing how that went.
+    pub fn locking(&self) -> bool {
+        self.locking.is_some()
+    }
+
+    /// Something is broken (`Some`) or works again (`None`): the lamp turns
+    /// amber and its tooltip says so first.
+    pub fn set_trouble(&mut self, what: &'static str, why: Option<String>) {
+        match why {
+            Some(w) => {
+                self.troubles.insert(what, w);
+            }
+            None => {
+                self.troubles.remove(what);
+            }
+        }
+    }
+
+    /// Nobody is at the desk, as far as the idle probe knows.
+    fn away(&self) -> bool {
+        self.idle_from.is_some() || self.phase == Phase::Dark
+    }
+
     /// True while a station waits on a hold.
     pub fn waiting(&self) -> bool {
         !self.pending.is_empty()
@@ -433,7 +532,7 @@ impl Model {
         let mut out = Vec::new();
         match event {
             Event::Reached { station, holds, locked } => {
-                self.locked = locked;
+                self.saw_lock(locked, &mut out);
                 if self.idle_from.is_none() {
                     let after = match station {
                         Station::Saver => self.rules.saver_span.duration(),
@@ -447,7 +546,8 @@ impl Model {
                 self.reach(station, &holds, &mut out);
             }
             Event::Retry { holds, locked } => {
-                self.locked = locked;
+                self.saw_lock(locked, &mut out);
+                self.holds = holds.clone();
                 let was = std::mem::take(&mut self.pending);
                 self.held_by = None;
                 self.retrying = true;
@@ -466,6 +566,10 @@ impl Model {
                 self.held_by = None;
                 self.noted_hold = None;
                 self.dark_due = None;
+                self.lock_retry_at = None;
+                self.reassert_at = None;
+                self.saver_fails = 0;
+                self.saver_since = None;
                 match self.phase {
                     Phase::Saver => {
                         out.push(Effect::StopSaver);
@@ -482,15 +586,81 @@ impl Model {
             Event::SaverExited => {
                 if self.phase == Phase::Saver {
                     self.phase = Phase::Active;
-                    self.note("Saver ended", "it exited on its own");
+                    let ran = self.saver_since.take().map_or(0, |s| now.saturating_sub(s));
+                    if self.idle_from.is_some() && !self.locked {
+                        // Nobody dismissed it: input would have resumed the
+                        // desk within a moment, which cancels this.
+                        self.saver_fails = if ran >= STEADY { 1 } else { self.saver_fails + 1 };
+                        let after = backoff(self.saver_fails);
+                        if self.saver_fails <= SAVER_FAILS {
+                            self.note(
+                                "Saver ended",
+                                format!("it exited on its own; starting it again in {after}s"),
+                            );
+                        }
+                        if self.saver_fails >= SAVER_FAILS {
+                            self.set_trouble(
+                                "saver",
+                                Some("The saver keeps failing to run (see the daemon log).".into()),
+                            );
+                        }
+                        self.pending.insert(Station::Saver);
+                        out.push(Effect::Retry { after });
+                    } else {
+                        self.note("Saver ended", "it exited on its own");
+                    }
+                }
+            }
+            Event::LockConfirmed => self.lock_up(&mut out),
+            Event::LockFailed { why } => {
+                if self.locking.take().is_some() || self.locked {
+                    self.locked = false;
+                    self.dark_due = None;
+                    self.lock_fails += 1;
+                    if self.lock_fails == 1 {
+                        self.note("Lock failed", why.clone());
+                    }
+                    self.set_trouble(
+                        "lock",
+                        Some(format!("The lock failed, so the session may be open: {why}.")),
+                    );
+                    if self.away() {
+                        self.lock_retry_at = Some(now + backoff(self.lock_fails));
+                    }
+                }
+            }
+            Event::LockSeen { locked } => {
+                self.saw_lock(locked, &mut out);
+                if !self.locked {
+                    self.dark_due = None;
+                }
+            }
+            Event::LockAsked => self.ask_lock("logind asked".into(), &mut out),
+            Event::Sleep => {
+                if self.rules.lock_before_sleep && self.rules.lock != LockAt::Off {
+                    self.ask_lock("the machine is going to sleep".into(), &mut out);
+                }
+            }
+            Event::FoundDark => {
+                if self.phase == Phase::Active {
+                    self.phase = Phase::Dark;
+                    self.note("Screens off", "they were off when Layover started");
+                }
+            }
+            Event::OutputAdded => {
+                if self.phase == Phase::Dark {
+                    self.reassert_at = Some(now + SETTLE);
                 }
             }
             Event::Hold { secs } => {
+                let secs = secs.min(MAX_HOLD);
                 self.manual_until = Some(now + secs);
                 self.note("Held", format!("by you for {}", round_minutes(secs)));
             }
             Event::Extend { secs } => {
-                let left = self.manual_left().unwrap_or(0) as i64 + secs;
+                let left = (self.manual_left().unwrap_or(0) as i64)
+                    .saturating_add(secs)
+                    .min(MAX_HOLD as i64);
                 if left > 0 {
                     if self.manual_left().is_none() {
                         self.note("Held", format!("by you for {}", round_minutes(left as u64)));
@@ -525,14 +695,13 @@ impl Model {
             }
             Event::Now => {
                 if self.phase == Phase::Active && !self.locked {
-                    self.phase = Phase::Saver;
-                    out.push(Effect::StartSaver);
-                    self.note("Saver started", "you asked");
+                    self.start_saver("you asked".into(), &mut out);
                 }
             }
             Event::Stop => {
                 if self.phase == Phase::Saver {
                     self.phase = Phase::Active;
+                    self.saver_since = None;
                     out.push(Effect::StopSaver);
                     self.note("Saver stopped", "you asked");
                 }
@@ -563,6 +732,28 @@ impl Model {
                     self.pending.insert(Station::LockedDark);
                     out.push(Effect::Retry { after: 0 });
                 }
+                if let Some(at) = self.lock_retry_at
+                    && at <= now
+                {
+                    self.lock_retry_at = None;
+                    if self.away() {
+                        self.ask_lock("at another try".into(), &mut out);
+                    }
+                }
+                if self.phase == Phase::Saver
+                    && self.saver_since.is_some_and(|s| now.saturating_sub(s) >= STEADY)
+                {
+                    self.saver_fails = 0;
+                    self.set_trouble("saver", None);
+                }
+                if let Some(at) = self.reassert_at
+                    && at <= now
+                {
+                    self.reassert_at = None;
+                    if self.phase == Phase::Dark {
+                        self.reassert(&mut out);
+                    }
+                }
             }
         }
         dedup_retries(&mut out);
@@ -579,10 +770,12 @@ impl Model {
                 if let Some(why) = self.hold_reason(station, holds) {
                     return self.hold(station, why, out);
                 }
-                self.phase = Phase::Saver;
-                out.push(Effect::StartSaver);
-                let why = self.why_now(self.rules.saver_span);
-                self.note("Saver started", why);
+                let why = if self.retrying && self.saver_fails > 0 {
+                    "it had stopped on its own".into()
+                } else {
+                    self.why_now(self.rules.saver_span)
+                };
+                self.start_saver(why, out);
                 self.noted_hold = None;
             }
             Station::Lock => {
@@ -592,13 +785,25 @@ impl Model {
                 if let Some(why) = self.hold_reason(station, holds) {
                     return self.hold(station, why, out);
                 }
-                self.lock_now(out);
+                let why = match self.rules.lock {
+                    LockAt::After(d) if !self.retrying => format!("{} idle", format_duration(d)),
+                    _ => "nothing holds it now".into(),
+                };
+                self.ask_lock(why, out);
+                self.noted_hold = None;
             }
             Station::Dark => {
                 if self.phase == Phase::Dark {
                     return;
                 }
                 if let Some(why) = self.hold_reason(station, holds) {
+                    // What holds only the screens doesn't hold the lock that
+                    // comes with them: an open session is worse than a lit one.
+                    if self.rules.lock == LockAt::Dark
+                        && self.hold_reason(Station::Lock, holds).is_none()
+                    {
+                        self.ask_lock(format!("{} idle", self.rules.dark_span), out);
+                    }
                     return self.hold(station, why, out);
                 }
                 let why = self.why_now(self.rules.dark_span);
@@ -626,37 +831,89 @@ impl Model {
         if self.retrying { "nothing holds it now".into() } else { format!("{after} idle") }
     }
 
-    fn lock_now(&mut self, out: &mut Vec<Effect>) {
+    fn start_saver(&mut self, why: String, out: &mut Vec<Effect>) {
+        self.phase = Phase::Saver;
+        self.saver_since = Some(self.now);
+        out.push(Effect::StartSaver);
+        self.note("Saver started", why);
+    }
+
+    /// Ask for the lock. It counts as locked, and the saver under it stops,
+    /// only once [`Event::LockConfirmed`] says it came up.
+    fn ask_lock(&mut self, why: String, out: &mut Vec<Effect>) {
+        if self.locked || self.locking.is_some() {
+            return;
+        }
+        self.locking = Some(why);
+        self.lock_retry_at = None;
         out.push(Effect::Lock);
+    }
+
+    /// The lock is up.
+    fn lock_up(&mut self, out: &mut Vec<Effect>) {
+        let asked = self.locking.take();
+        if self.locked && asked.is_none() {
+            return;
+        }
         self.locked = true;
-        let why = match self.rules.lock {
-            LockAt::After(d) if !self.retrying => format!("{} idle", format_duration(d)),
-            _ => "nothing holds it now".into(),
-        };
-        self.note("Locked", why);
-        self.noted_hold = None;
+        self.lock_fails = 0;
+        self.lock_retry_at = None;
+        self.set_trouble("lock", None);
+        if let Some(why) = asked {
+            self.note("Locked", why);
+        }
+        self.pending.remove(&Station::Saver);
         if self.phase == Phase::Saver {
             // The lock screen covers the overlay; don't draw what nobody sees.
             out.push(Effect::StopSaver);
             self.phase = Phase::Active;
+            self.saver_since = None;
         }
+        // Only for an empty desk: someone locking by hand is typing.
         if self.phase != Phase::Dark
+            && self.idle_from.is_some()
             && let Some(after) = self.rules.locked_dark
         {
             self.dark_due = Some(self.now + after);
         }
     }
 
+    /// Whether the session was locked when someone looked.
+    fn saw_lock(&mut self, locked: bool, out: &mut Vec<Effect>) {
+        match (self.locking.is_some(), locked) {
+            (true, true) => self.lock_up(out),
+            // Asked for and not up yet: how that went comes as its own event.
+            (true, false) => {}
+            (false, _) => self.locked = locked,
+        }
+    }
+
+    /// Turn off outputs that came back on during the dark.
+    fn reassert(&mut self, out: &mut Vec<Effect>) {
+        if self.reasserts >= REASSERTS {
+            self.set_trouble(
+                "power",
+                Some("A screen keeps turning itself back on while the screens are off.".into()),
+            );
+            return;
+        }
+        self.reasserts += 1;
+        out.push(Effect::ScreensOff);
+        self.note("Screens off again", "a screen came back on by itself");
+    }
+
     fn go_dark(&mut self, out: &mut Vec<Effect>, why: String) {
-        if self.rules.lock == LockAt::Dark && !self.locked {
-            out.push(Effect::Lock);
-            self.locked = true;
-            self.note("Locked", "with the dark");
+        if self.rules.lock == LockAt::Dark {
+            self.ask_lock("with the dark".into(), out);
         }
         if self.phase == Phase::Saver {
             out.push(Effect::StopSaver);
         }
         self.phase = Phase::Dark;
+        self.saver_since = None;
+        self.reassert_at = None;
+        self.reasserts = 0;
+        self.set_trouble("power", None);
         out.push(Effect::ScreensOff);
         self.note("Screens off", why);
         self.pending.clear();
@@ -699,9 +956,16 @@ impl Model {
         if self.rules.hold_meeting && h.meeting_soon && station == Station::Saver {
             return Some("a meeting is about to start (Timetable)".into());
         }
+        if let Some(what) = &h.unreadable
+            && matches!(station, Station::Saver | Station::Dark)
+        {
+            return Some(format!("{what} is not answering, so a call or a video may be on"));
+        }
+        // Never a lock screen: it sits still on the panel, and the music
+        // plays on without it.
         let audio_holds = match self.rules.audio {
-            AudioHold::All => true,
-            AudioHold::Dark => matches!(station, Station::Dark | Station::LockedDark),
+            AudioHold::All => station != Station::LockedDark,
+            AudioHold::Dark => station == Station::Dark,
             AudioHold::Off => false,
         };
         if audio_holds && h.audio {
@@ -712,7 +976,7 @@ impl Model {
 
     /// The lamp for waybar.
     pub fn lamp(&self) -> Lamp {
-        let mut lines = Vec::new();
+        let mut lines: Vec<String> = self.troubles.values().cloned().collect();
         let class = match self.phase {
             Phase::Saver => {
                 lines.push("A hack is running. Any input dismisses it.".to_string());
@@ -757,6 +1021,7 @@ impl Model {
         } else {
             class
         };
+        let class = if class == "armed" && !self.troubles.is_empty() { "loose" } else { class };
         Lamp::with_count(class, lines.join("\n"), self.lamp_count())
     }
 }
@@ -841,12 +1106,167 @@ mod tests {
     fn audio_holds_the_dark_but_not_the_saver() {
         let mut m = model("");
         assert_eq!(reach(&mut m, 900, Station::Saver, music()), [StartSaver]);
-        assert_eq!(reach(&mut m, 3600, Station::Dark, music()), [Retry { after: 60 }]);
-        assert_eq!(m.phase(), Phase::Saver, "the saver keeps running while held");
+        let mut off = model("[line]\nlock = \"off\"");
+        reach(&mut off, 900, Station::Saver, music());
+        assert_eq!(reach(&mut off, 3600, Station::Dark, music()), [Retry { after: 60 }]);
+        assert_eq!(off.phase(), Phase::Saver, "the saver keeps running while held");
         assert_eq!(
-            m.step(3660, Event::Retry { holds: quiet(), locked: false }),
-            [Lock, StopSaver, ScreensOff]
+            off.step(3660, Event::Retry { holds: quiet(), locked: false }),
+            [StopSaver, ScreensOff]
         );
+    }
+
+    #[test]
+    fn audio_never_holds_the_lock_or_keeps_a_lock_screen_lit() {
+        let mut m = model("");
+        reach(&mut m, 900, Station::Saver, music());
+        assert_eq!(reach(&mut m, 3600, Station::Dark, music()), [Lock, Retry { after: 60 }]);
+        assert_eq!(m.phase(), Phase::Saver);
+        assert_eq!(m.step(3602, Event::LockConfirmed), [StopSaver]);
+        assert_eq!(m.step(3662, Event::Tick), [Retry { after: 0 }]);
+        assert_eq!(m.step(3662, Event::Retry { holds: music(), locked: true }), [ScreensOff]);
+
+        let mut hand = model("[holds]\naudio = \"all\"");
+        assert_eq!(
+            hand.step(
+                60,
+                Event::Reached { station: Station::LockedDark, holds: music(), locked: true }
+            ),
+            [ScreensOff]
+        );
+    }
+
+    #[test]
+    fn a_lock_that_fails_is_tried_again_and_never_counts_as_locked() {
+        let mut m = model("[line]\nlock = \"20m\"");
+        reach(&mut m, 900, Station::Saver, quiet());
+        assert_eq!(reach(&mut m, 1200, Station::Lock, quiet()), [Lock]);
+        let failed = || Event::LockFailed { why: "hyprlock exited with 1".into() };
+        assert!(m.step(1201, failed()).is_empty());
+        assert!(!m.locked());
+        assert_eq!(m.phase(), Phase::Saver, "the saver stays up");
+        assert!(m.lamp().tooltip.starts_with("The lock failed"), "{}", m.lamp().tooltip);
+        assert!(m.step(1205, Event::Tick).is_empty());
+        assert_eq!(m.step(1206, Event::Tick), [Lock]);
+        m.step(1207, failed());
+        assert_eq!(whats(&m).iter().filter(|w| w.starts_with("Lock failed")).count(), 1);
+        // Back at the desk: no lock in their face, but the lamp still says so.
+        m.step(1210, Event::Resumed);
+        assert!(m.step(1300, Event::Tick).is_empty());
+        assert_eq!(m.lamp().class, "loose");
+        m.step(1310, Event::LockAsked);
+        m.step(1311, Event::LockConfirmed);
+        assert_eq!(m.lamp().class, "armed");
+        assert!(!whats(&m).iter().any(|w| w.starts_with("Locked: 20m")));
+    }
+
+    #[test]
+    fn a_lock_that_fails_with_the_dark_is_tried_again_in_the_dark() {
+        let mut m = model("");
+        assert_eq!(reach(&mut m, 3600, Station::Dark, quiet()), [Lock, ScreensOff]);
+        m.step(3601, Event::LockFailed { why: "no config".into() });
+        assert_eq!(m.step(3606, Event::Tick), [Lock]);
+        assert!(m.step(3608, Event::LockConfirmed).is_empty(), "already dark");
+        assert!(m.locked());
+    }
+
+    #[test]
+    fn a_crashed_lock_is_started_again() {
+        let mut m = model("");
+        reach(&mut m, 3600, Station::Dark, quiet());
+        m.step(3602, Event::LockConfirmed);
+        m.step(4000, Event::LockFailed { why: "it crashed".into() });
+        assert_eq!(m.step(4005, Event::Tick), [Lock]);
+    }
+
+    #[test]
+    fn a_saver_that_dies_on_an_empty_desk_is_started_again() {
+        let mut m = model("");
+        reach(&mut m, 900, Station::Saver, quiet());
+        assert_eq!(m.step(901, Event::SaverExited), [Retry { after: 5 }]);
+        let retry = || Event::Retry { holds: quiet(), locked: false };
+        assert_eq!(m.step(906, retry()), [StartSaver]);
+        assert_eq!(m.step(907, Event::SaverExited), [Retry { after: 15 }]);
+        assert_eq!(m.step(922, retry()), [StartSaver]);
+        assert_eq!(m.step(923, Event::SaverExited), [Retry { after: 30 }]);
+        assert!(m.lamp().tooltip.starts_with("The saver keeps failing"));
+        assert_eq!(m.step(953, retry()), [StartSaver]);
+        m.step(1020, Event::Tick);
+        assert_eq!(m.lamp().class, "saver");
+        assert!(!m.lamp().tooltip.contains("failing"), "a steady run clears it");
+        // Input that dismissed it: the exit can come first.
+        m.step(1030, Event::SaverExited);
+        assert!(m.step(1030, Event::Resumed).is_empty());
+        assert!(!m.waiting());
+    }
+
+    #[test]
+    fn an_output_that_comes_back_lit_is_turned_off_again() {
+        let mut m = model("");
+        reach(&mut m, 3600, Station::Dark, quiet());
+        m.step(3615, Event::OutputAdded);
+        assert!(m.step(3616, Event::Tick).is_empty(), "it gets a moment to settle");
+        assert_eq!(m.step(3620, Event::Tick), [ScreensOff]);
+        for i in 0..10 {
+            m.step(3700 + i * 10, Event::OutputAdded);
+            m.step(3705 + i * 10, Event::Tick);
+        }
+        assert!(m.lamp().tooltip.contains("keeps turning itself back on"));
+        m.step(4000, Event::OutputAdded);
+        assert_eq!(m.step(4001, Event::Resumed), [ScreensOn]);
+        assert!(m.step(4010, Event::Tick).is_empty(), "never against someone at the desk");
+        m.step(4011, Event::OutputAdded);
+        assert!(m.step(4020, Event::Tick).is_empty());
+    }
+
+    #[test]
+    fn a_daemon_that_starts_in_the_dark_wakes_the_screens() {
+        let mut m = model("");
+        m.step(0, Event::FoundDark);
+        assert_eq!(m.step(5, Event::Resumed), [ScreensOn]);
+    }
+
+    #[test]
+    fn now_works_again_after_an_unlock() {
+        let mut m = model("");
+        reach(&mut m, 3600, Station::Dark, quiet());
+        m.step(3601, Event::LockConfirmed);
+        m.step(3700, Event::Resumed);
+        assert!(m.step(3701, Event::Now).is_empty(), "still locked");
+        m.step(3710, Event::LockSeen { locked: false });
+        assert_eq!(m.step(3711, Event::Now), [StartSaver]);
+    }
+
+    #[test]
+    fn sleep_and_logind_lock_the_session_once() {
+        let mut m = model("");
+        assert_eq!(m.step(10, Event::Sleep), [Lock]);
+        assert!(m.step(10, Event::LockAsked).is_empty(), "one lock at a time");
+        m.step(11, Event::LockConfirmed);
+        assert!(m.step(11, Event::Sleep).is_empty());
+        assert!(m.step(80, Event::Tick).is_empty(), "someone is at the desk");
+        let mut off = model("[line]\nlock = \"off\"");
+        assert!(off.step(10, Event::Sleep).is_empty());
+        let mut key = model("[line]\nlock_before_sleep = false");
+        assert!(key.step(10, Event::Sleep).is_empty());
+    }
+
+    #[test]
+    fn an_unreadable_source_holds_the_saver_but_not_the_lock() {
+        let mut m = model("[line]\nlock = \"20m\"");
+        let mute = HoldSnapshot { unreadable: Some("pactl".into()), ..Default::default() };
+        assert_eq!(reach(&mut m, 900, Station::Saver, mute.clone()), [Retry { after: 60 }]);
+        assert_eq!(reach(&mut m, 1200, Station::Lock, mute), [Lock]);
+    }
+
+    #[test]
+    fn a_hold_of_any_length_fits() {
+        let mut m = model("");
+        m.step(5, Event::Hold { secs: u64::MAX });
+        assert_eq!(m.lamp().class, "held");
+        m.step(6, Event::Extend { secs: i64::MAX });
+        m.step(6, Event::Extend { secs: i64::MIN });
+        assert_eq!(m.lamp().class, "armed");
     }
 
     #[test]
@@ -888,7 +1308,9 @@ mod tests {
     fn a_timed_lock_stops_the_saver_and_goes_dark_a_minute_later() {
         let mut m = model("[line]\nlock = \"20m\"");
         reach(&mut m, 900, Station::Saver, quiet());
-        assert_eq!(reach(&mut m, 1200, Station::Lock, quiet()), [Lock, StopSaver]);
+        assert_eq!(reach(&mut m, 1200, Station::Lock, quiet()), [Lock]);
+        assert_eq!(m.phase(), Phase::Saver, "the saver covers the desk until the lock does");
+        assert_eq!(m.step(1200, Event::LockConfirmed), [StopSaver]);
         assert!(m.step(1230, Event::Tick).is_empty());
         assert_eq!(m.step(1260, Event::Tick), [Retry { after: 0 }]);
         assert_eq!(m.step(1260, Event::Retry { holds: quiet(), locked: true }), [ScreensOff]);
@@ -1044,14 +1466,15 @@ mod tests {
         m.step(1020, Event::Retry { holds: video(), locked: false });
         m.step(1080, Event::Retry { holds: quiet(), locked: false });
         reach(&mut m, 3600, Station::Dark, quiet());
+        m.step(3602, Event::LockConfirmed);
         m.step(3700, Event::Resumed);
         assert_eq!(
             whats(&m),
             [
                 "The saver held: mpv is keeping the screen on",
                 "Saver started: nothing holds it now",
-                "Locked: with the dark",
                 "Screens off: 1h idle",
+                "Locked: with the dark",
                 "Screens on: input came back",
             ]
         );
