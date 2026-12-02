@@ -1,7 +1,7 @@
 // Night Mail: a mail train crosses dark hills while the moon climbs across
 // the sky and the stars drift. Everything bright moves: the moon crosses
-// the canvas in six minutes, the train passes every two, and the signal
-// lamps scroll with the near hills.
+// a 32:9 canvas in six minutes and a narrower one sooner, the train passes
+// every two, and the signal lamps scroll with the near hills.
 
 fn hills(x: f32, base: f32, amp: f32, k: f32) -> f32 {
     return base + amp * (sin(x * 2.1 * k + 1.3) * 0.5 + sin(x * 5.7 * k + 0.4) * 0.3 + sin(x * 13.0 * k) * 0.2);
@@ -22,8 +22,10 @@ fn hack(p: vec2<f32>, t: f32) -> vec3<f32> {
         col = col + vec3<f32>(0.8, 0.82, 0.9) * disc(d, 0.09, 0.06) * tw;
     }
 
-    // The moon rises on the right and sets on the left, every six minutes.
-    let mp = fract(t / 360.0 + g.seed * 0.37);
+    // The moon rises on the right and sets on the left. It goes the same
+    // distance a second on every canvas (in canvas heights, like its size),
+    // so it never lingers over one place on a narrow one.
+    let mp = fract(t * 0.01127 / (a + 0.5) + g.seed * 0.37);
     let m = vec2<f32>(mix(a + 0.25, -0.25, mp), 0.42 + 0.36 * sin(mp * PI));
     let md = length(p - m);
     let lit = disc(md, 0.065, 0.006) * (1.0 - disc(length(p - m - vec2<f32>(0.028, 0.012)), 0.06, 0.006));
