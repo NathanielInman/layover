@@ -1,15 +1,16 @@
-//! Tier I: pictures for the image hacks, from the folder `[saver] images`
-//! names and nothing else. Layover never captures the desktop
+//! Tier I: pictures for the image hacks, from `[saver] images` or
+//! `[saver.immich]` and nothing else. Layover never captures the desktop
 //! (`ext-image-copy-capture`, `wlr-screencopy`): a grab would show open
 //! windows to anyone walking past.
 //!
 //! The [`Deck`] hands the renderer one picture at a time, already decoded,
 //! turned upright (EXIF), stretched to a square `edge × edge` layer with its
 //! mip chain, and with its real aspect beside it so the shader can fit it.
-//! A folder deck decodes on a thread one picture ahead; the test cards (the
-//! wear test, thumbnails, and a picture hack asked for by name when no
-//! folder is set) are generated on the spot from a fixed seed, so they are
-//! deterministic. A folder that is set but can't be read shows nothing.
+//! A folder or Immich deck decodes on a thread one picture ahead; the test
+//! cards (the wear test, thumbnails, and a picture hack asked for by name
+//! when neither source is set) are generated on the spot from a fixed seed,
+//! so they are deterministic. A source that is set but can't be read shows
+//! nothing.
 
 use anyhow::{Context, Result, bail};
 use std::collections::HashMap;
@@ -31,7 +32,7 @@ pub const CARDS: u32 = 6;
 pub const CARD_KEY: &str = "test-cards-1";
 
 /// Stop searching after this many pictures or this many folders deep.
-const MAX_FILES: usize = 100_000;
+pub(crate) const MAX_FILES: usize = 100_000;
 const MAX_DEPTH: usize = 8;
 
 /// One decoded picture: square `edge × edge` RGBA layers, full size first
@@ -115,10 +116,13 @@ pub fn scan(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// Whether `[saver] images` names a folder with at least one picture in it.
-/// This reads the folder, so a share can make it slow: the daemon calls it
-/// from a thread of its own.
+/// Whether the configured picture source (`[saver.immich]` or `[saver] images`)
+/// has at least one picture. This reads the folder or queries Immich, so a
+/// share or network can make it slow: the daemon calls it from a thread of its own.
 pub fn available(saver: &layover_core::config::Saver) -> bool {
+    if saver.immich.is_configured() {
+        return crate::immich::has_any(&saver.immich);
+    }
     let Some(dir) = saver.images_dir() else { return false };
     let mut any = false;
     walk(&dir, 0, &mut |_| {
@@ -128,18 +132,18 @@ pub fn available(saver: &layover_core::config::Saver) -> bool {
     any
 }
 
-/// Decode the picture at `path` into an `edge × edge` layer.
-pub fn decode(path: &Path, edge: u32) -> Result<Picture> {
-    let reader = image::ImageReader::open(path)
-        .with_context(|| format!("opening {}", path.display()))?
-        .with_guessed_format()?;
-    let mut decoder = reader.into_decoder()?;
+fn decode_reader<R: std::io::BufRead + std::io::Seek>(
+    reader: image::ImageReader<R>,
+    label: &str,
+    edge: u32,
+) -> Result<Picture> {
+    let mut decoder = reader.with_guessed_format()?.into_decoder()?;
     let orientation = image::ImageDecoder::orientation(&mut decoder)?;
     let mut img = image::DynamicImage::from_decoder(decoder)?;
     img.apply_orientation(orientation);
     let (w, h) = (img.width(), img.height());
     if w == 0 || h == 0 {
-        bail!("{} is empty", path.display());
+        bail!("{label} is empty");
     }
     let mut rgba = img.thumbnail_exact(edge, edge).to_rgba8().into_raw();
     // Transparent parts sit on black.
@@ -151,6 +155,19 @@ pub fn decode(path: &Path, edge: u32) -> Result<Picture> {
         px[3] = 255;
     }
     Ok(Picture::from_rgba(w as f32 / h as f32, edge, rgba))
+}
+
+/// Decode the picture at `path` into an `edge × edge` layer.
+pub fn decode(path: &Path, edge: u32) -> Result<Picture> {
+    let reader =
+        image::ImageReader::open(path).with_context(|| format!("opening {}", path.display()))?;
+    decode_reader(reader, &path.display().to_string(), edge)
+}
+
+/// Decode an encoded picture in memory into an `edge × edge` layer.
+pub(crate) fn decode_bytes(bytes: &[u8], edge: u32) -> Result<Picture> {
+    let reader = image::ImageReader::new(std::io::Cursor::new(bytes));
+    decode_reader(reader, "picture", edge)
 }
 
 fn hash(mut x: u32) -> u32 {
@@ -297,7 +314,7 @@ pub struct Deck {
 
 enum Kind {
     Cards(HashMap<(u32, u32), Picture>),
-    Folder {
+    Async {
         ask: mpsc::Sender<Ask>,
         got: mpsc::Receiver<Got>,
         asked: Option<u32>,
@@ -317,6 +334,16 @@ impl Deck {
         Deck { kind: Kind::Cards(HashMap::new()), seq: 0, count: CARDS as usize, ready: None }
     }
 
+    /// Build a deck from `[saver]` (`[saver.immich]` or `[saver] images`), or
+    /// `None` when neither source is configured.
+    pub fn from_saver(saver: &layover_core::config::Saver, seed: f32) -> Option<Deck> {
+        if saver.immich.is_configured() {
+            Some(Deck::immich(saver.immich.clone(), seed))
+        } else {
+            saver.images_dir().map(|dir| Deck::folder(dir, seed))
+        }
+    }
+
     /// The pictures under `dir` in an order shuffled by `seed`. The folder
     /// is searched and its files read on a thread of their own, one picture
     /// ahead, so a slow share never holds up a frame. A folder that is
@@ -330,15 +357,31 @@ impl Deck {
             .spawn(move || serve(&dir, seed, &ask_rx, &got_tx))
             .ok();
         Deck {
-            kind: Kind::Folder { ask: ask_tx, got: got_rx, asked: None, retry_at: None },
+            kind: Kind::Async { ask: ask_tx, got: got_rx, asked: None, retry_at: None },
             seq: 0,
             count: 0,
             ready: None,
         }
     }
 
-    /// How many different pictures the deck has (0 until a folder is
-    /// searched).
+    /// Matching pictures from an Immich server in an order shuffled by
+    /// `seed`, fetched one picture ahead on a thread of its own.
+    pub fn immich(cfg: layover_core::config::Immich, seed: f32) -> Deck {
+        let (ask_tx, ask_rx) = mpsc::channel::<Ask>();
+        let (got_tx, got_rx) = mpsc::channel::<Got>();
+        std::thread::Builder::new()
+            .name("layover-immich".into())
+            .spawn(move || serve_immich(&cfg, seed, &ask_rx, &got_tx))
+            .ok();
+        Deck {
+            kind: Kind::Async { ask: ask_tx, got: got_rx, asked: None, retry_at: None },
+            seq: 0,
+            count: 0,
+            ready: None,
+        }
+    }
+
+    /// How many different pictures the deck has (0 until the source is searched).
     pub fn count(&self) -> usize {
         self.count
     }
@@ -366,7 +409,7 @@ impl Deck {
     /// Start decoding the next picture at `edge` if nothing is on the way.
     pub fn want(&mut self, edge: u32) {
         self.poll();
-        if let Kind::Folder { ask, asked, retry_at, .. } = &mut self.kind {
+        if let Kind::Async { ask, asked, retry_at, .. } = &mut self.kind {
             // A picture decoded for another hack's edge is decoded again.
             if self.ready.as_ref().is_some_and(|p| p.edge != edge) {
                 self.ready = None;
@@ -382,7 +425,7 @@ impl Deck {
     }
 
     fn poll(&mut self) {
-        let Kind::Folder { got, asked, retry_at, .. } = &mut self.kind else { return };
+        let Kind::Async { got, asked, retry_at, .. } = &mut self.kind else { return };
         while let Ok(msg) = got.try_recv() {
             match msg {
                 Got::Count(n) => self.count = n,
@@ -432,6 +475,70 @@ fn serve(dir: &Path, seed: f32, asks: &mpsc::Receiver<Ask>, out: &mpsc::Sender<G
                 }
                 said = true;
                 paths.clear();
+            }
+            _ => said = false,
+        }
+        if out.send(answer).is_err() {
+            return;
+        }
+    }
+}
+
+/// The Immich deck's thread: resolve filters and query matching asset IDs
+/// when first asked (and again after an outage), then fetch and decode one
+/// preview ahead.
+fn serve_immich(
+    cfg: &layover_core::config::Immich,
+    seed: f32,
+    asks: &mpsc::Receiver<Ask>,
+    out: &mpsc::Sender<Got>,
+) {
+    let mut session: Option<crate::immich::Session> = None;
+    let mut said = false;
+    while let Ok(Ask { seq, edge }) = asks.recv() {
+        if session.is_none() {
+            match crate::immich::session(cfg) {
+                Ok(mut s) => {
+                    shuffle(&mut s.ids, seed);
+                    if out.send(Got::Count(s.ids.len())).is_err() {
+                        return;
+                    }
+                    if !s.ids.is_empty() {
+                        session = Some(s);
+                    }
+                }
+                Err(e) => {
+                    if !said {
+                        eprintln!("layover: immich unavailable ({e:#})");
+                    }
+                    said = true;
+                    if out.send(Got::Nothing).is_err() {
+                        return;
+                    }
+                    continue;
+                }
+            }
+        }
+        let mut answer = Got::Nothing;
+        if let Some(s) = session.as_ref() {
+            for at in seq..seq + s.ids.len().min(MAX_TRIES) {
+                match crate::immich::fetch_picture(s, &s.ids[at % s.ids.len()], edge) {
+                    Ok(pic) => {
+                        answer = Got::Loaded { next: at + 1, pic };
+                        break;
+                    }
+                    // Keep asset IDs and filenames out of the log.
+                    Err(_) => eprintln!("layover: skipping a picture that won't load"),
+                }
+            }
+        }
+        match &answer {
+            Got::Nothing => {
+                if !said {
+                    eprintln!("layover: no pictures to show from immich");
+                }
+                said = true;
+                session = None;
             }
             _ => said = false,
         }

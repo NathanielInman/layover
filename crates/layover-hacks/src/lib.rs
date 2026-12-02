@@ -2,6 +2,7 @@
 
 pub mod board;
 pub mod gpu;
+pub mod immich;
 pub mod mesh;
 pub mod pictures;
 pub mod polyhedra;
@@ -1063,10 +1064,10 @@ pub fn run_order_with(
     }
     // Picture hacks sit out without pictures to show.
     let plain: Vec<_> = base.iter().copied().filter(|h| h.pictures.is_none()).collect();
-    let base = if saver.images_dir().is_none() {
+    let base = if !saver.has_picture_source() {
         if plain.is_empty() {
-            return Err("only picture hacks are in the rotation and saver.images is empty: \
-                        set a picture folder or keep another hack in the rotation"
+            return Err("only picture hacks are in the rotation and neither saver.images nor \
+                        saver.immich.url is set: set a picture source or keep another hack in the rotation"
                 .into());
         }
         plain
@@ -1252,9 +1253,24 @@ mod tests {
         }
         let without = run_order_with(&with, false).unwrap();
         assert!(without.iter().all(|h| h.pictures.is_none()), "out of reach: they sit out");
-        let lone = layover_core::config::Saver { hacks: only, ..with };
+        let lone = layover_core::config::Saver { hacks: only.clone(), ..with };
         let left = run_order_with(&lone, false).unwrap();
         assert_eq!(left.len(), pictured.len(), "never an empty rotation");
+
+        let with_immich = layover_core::config::Saver {
+            immich: layover_core::config::Immich {
+                url: "http://127.0.0.1:30041".into(),
+                api_key: "k".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let order = run_order(&with_immich).unwrap();
+        for h in &pictured {
+            assert!(order.iter().any(|o| o.id == h.id), "{} joins with immich", h.id);
+        }
+        let without = run_order_with(&with_immich, false).unwrap();
+        assert!(without.iter().all(|h| h.pictures.is_none()), "immich unreachable: they sit out");
     }
 
     #[test]

@@ -78,11 +78,44 @@ fn config(checks: &mut Vec<Check>) -> Config {
     cfg
 }
 
-/// The picture folder: how many pictures the picture hacks have, or why
-/// they sit out.
+/// The picture source (`[saver.immich]` or `[saver] images`): how many
+/// pictures the picture hacks have, or why they sit out.
 fn pictures(saver: &layover_core::config::Saver) -> Check {
+    if let Some(host) = saver.immich.base_url() {
+        return match layover_hacks::immich::inspect(&saver.immich) {
+            Err(e) => Check::fail("pictures", format!("immich: {e:#}")),
+            Ok(report) => {
+                let mut unmatched = String::new();
+                if !report.missing_people.is_empty() {
+                    unmatched.push_str(&format!(
+                        "; unmatched people: {}",
+                        report.missing_people.join(", ")
+                    ));
+                }
+                if !report.missing_albums.is_empty() {
+                    unmatched.push_str(&format!(
+                        "; unmatched albums: {}",
+                        report.missing_albums.join(", ")
+                    ));
+                }
+                if report.count == 0 {
+                    Check::info(
+                        "pictures",
+                        format!(
+                            "0 matching pictures from {host}: the picture hacks sit out{unmatched}"
+                        ),
+                    )
+                } else {
+                    Check::ok("pictures", format!("{} from {host}{unmatched}", report.count))
+                }
+            }
+        };
+    }
     let Some(dir) = saver.images_dir() else {
-        return Check::info("pictures", "no [saver] images folder: the picture hacks sit out");
+        return Check::info(
+            "pictures",
+            "no [saver] images folder or [saver.immich]: the picture hacks sit out",
+        );
     };
     if !dir.is_dir() {
         return Check::fail("pictures", format!("[saver] images: {} is not a folder", tilde(&dir)));

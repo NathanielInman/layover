@@ -12,8 +12,16 @@ publish = false
 [dependencies]
 layover-core = { path = "../layover-core" }
 anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 wgpu = { version = "30", default-features = false, features = ["vulkan", "gles", "wgsl", "std"] }
 bytemuck = { version = "1", features = ["derive"] }
 pollster = "0.4"
 png = "0.18"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+ureq = { version = "3", default-features = false, features = ["native-tls-no-default"] }

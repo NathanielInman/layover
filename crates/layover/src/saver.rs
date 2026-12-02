@@ -778,10 +778,13 @@ impl Saver {
             renderer.resize(self.canvas, self.offscreen_size());
             renderer.set_dim(if self.cheap { feeds::CHEAP_DIM } else { 1.0 });
             renderer.set_antialias(self.cfg.saver.antialias);
-            // Picture hacks read `[saver] images` and nothing else; without
-            // it (a picture hack asked for by name) they show test cards.
-            if let Some(dir) = self.cfg.saver.images_dir() {
-                renderer.set_pictures(layover_hacks::pictures::Deck::folder(dir, self.seed));
+            // Picture hacks read `[saver.immich]` or `[saver] images` and
+            // nothing else; without either (a picture hack asked for by name)
+            // they show test cards.
+            if let Some(deck) =
+                layover_hacks::pictures::Deck::from_saver(&self.cfg.saver, self.seed)
+            {
+                renderer.set_pictures(deck);
                 // Start on the first one now, so it is there for its turn.
                 if let Some(h) = self.hacks.iter().find(|h| h.pictures.is_some()) {
                     renderer.pictures_ready(h);
