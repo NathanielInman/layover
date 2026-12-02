@@ -432,23 +432,35 @@ fn saver_cmd(rest: &[String]) -> Result<i32> {
 const THUMB_WIDTH: u32 = 384;
 
 /// `layover thumbs`: draws each hack's pictures for the drawer into the
-/// cache, skipping ones already drawn from the same shader and canvas.
+/// cache, skipping ones already drawn from the same shader and canvas. The
+/// drawer adds `--first=<id>,<id>` (what it needs soonest) and `--gentle` (a
+/// pause after each hack, so the GPU has room for everything else).
 fn thumbs_cmd(rest: &[String]) -> Result<i32> {
     use layover_core::thumbs::{Shot, ThumbIndex, canvas_from_hyprland, size_for};
     use layover_hacks::thumbs;
     let cfg = load_config()?;
     let force = rest.iter().any(|a| a == "--force");
     let ids: Vec<String> = rest.iter().filter(|a| !a.starts_with("--")).cloned().collect();
-    let hacks = layover_hacks::rotation(&ids).map_err(|e| anyhow!(e))?;
+    let gentle = rest.iter().any(|a| a == "--gentle");
+    let mut hacks = layover_hacks::rotation(&ids).map_err(|e| anyhow!(e))?;
+    let first: Vec<&str> = rest
+        .iter()
+        .filter_map(|a| a.strip_prefix("--first="))
+        .flat_map(|list| list.split(','))
+        .collect();
+    // Stable: the rest keep their order.
+    hacks.sort_by_key(|h| first.iter().position(|id| *id == h.id).unwrap_or(first.len()));
     let canvas = daemon::hyprland_request("j/monitors")
         .and_then(|j| canvas_from_hyprland(&j))
         .unwrap_or([2560.0, 1440.0]);
     let size = size_for(canvas, THUMB_WIDTH);
     let dir = paths::thumbs_dir();
     let mut index = ThumbIndex::load(&dir).unwrap_or_default();
-    if index.canvas != canvas || index.size != size {
-        index = ThumbIndex { canvas, size, ..Default::default() };
-    }
+    // Another canvas makes every key stale, but the pictures stay until each
+    // is drawn again: the drawer shows the old ones meanwhile.
+    index.canvas = canvas;
+    index.size = size;
+    index.hacks.retain(|id, _| layover_hacks::find(id).is_some());
     index.loop_frames = thumbs::LOOP_FRAMES;
     index.loop_fps = thumbs::LOOP_FPS;
     let todo: Vec<_> = hacks
@@ -462,8 +474,12 @@ fn thumbs_cmd(rest: &[String]) -> Result<i32> {
     std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
     let gpu = layover_hacks::gpu::Gpu::headless()?;
     let care = CareSettings::from_config(&cfg.care);
-    for hack in todo {
-        let t = thumbs::render(&gpu, hack, &care, size, canvas)?;
+    for (i, hack) in todo.into_iter().enumerate() {
+        if gentle && i > 0 {
+            std::thread::sleep(Duration::from_millis(400));
+        }
+        let t = thumbs::render(&gpu, hack, &care, size, canvas)
+            .with_context(|| format!("drawing {}", hack.id))?;
         for (shot, data) in
             [(Shot::Early, &t.early), (Shot::Still, &t.still), (Shot::Loop, &t.strip)]
         {
