@@ -875,7 +875,7 @@ pub const HACKS: &[Hack] = &[
     Hack {
         id: "guards-lantern",
         name: "Guard's Lantern",
-        about: "A guard's lantern searches a dark platform, and a picture from your folder shows only where its light falls (after Spotlight by Rick Schultz).",
+        about: "A guard's lantern searches a dark platform, and your pictures show only where its light falls (after Spotlight by Rick Schultz).",
         text_heavy: false,
         hue_turn: true,
         board: false,
@@ -884,7 +884,7 @@ pub const HACKS: &[Hack] = &[
         particles: None,
         lines: None,
         mesh: None,
-        pictures: Some(Pictures { slots: 2, hold_secs: 45.0, fade_secs: 4.0, fill: false }),
+        pictures: Some(Pictures { slots: 5, hold_secs: 20.0, fade_secs: 4.0, fill: true }),
         source: include_str!("hacks/guards-lantern.wgsl"),
     },
     Hack {
