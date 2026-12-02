@@ -350,6 +350,9 @@ struct Saver {
     last_frame: Instant,
     t_offset: f32,
     seed: f32,
+    /// The picture hack on its turn, when it began, and whether its folder
+    /// had nothing to show by then.
+    picture_wait: Option<(&'static str, Instant, bool)>,
     pointer: Option<wl_pointer::WlPointer>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
     pointer_from: Option<(f64, f64)>,
@@ -410,6 +413,7 @@ pub fn run(cfg: &Config, opts: Options) -> Result<()> {
         last_frame: started,
         t_offset: (seed % 100_000) as f32 / 100.0,
         seed: ((seed >> 20) % 1000) as f32 / 1000.0,
+        picture_wait: None,
         pointer: None,
         keyboard: None,
         pointer_from: None,
@@ -579,6 +583,10 @@ fn make_strip(
     let pool = SlotPool::new((w * h * 4) as usize, shm).context("creating the strip's buffer")?;
     Ok(Strip { layer, pool, size: (w, h), out_w: out.logical[2], configured: false, last: None })
 }
+
+/// How long a picture hack waits on its folder before another hack takes
+/// its turn.
+const PICTURE_WAIT: std::time::Duration = std::time::Duration::from_secs(6);
 
 /// The strip's drift, either way, in pixels: it never sits still.
 const STRIP_DRIFT: i32 = 24;
@@ -774,6 +782,10 @@ impl Saver {
             // it (a picture hack asked for by name) they show test cards.
             if let Some(dir) = self.cfg.saver.images_dir() {
                 renderer.set_pictures(layover_hacks::pictures::Deck::folder(dir, self.seed));
+                // Start on the first one now, so it is there for its turn.
+                if let Some(h) = self.hacks.iter().find(|h| h.pictures.is_some()) {
+                    renderer.pictures_ready(h);
+                }
             }
             renderer.reset_limiter();
             renderer.reset_state();
@@ -836,6 +848,30 @@ impl Saver {
         Ok(())
     }
 
+    /// The hack to draw for `hack`'s turn. A picture hack whose folder has
+    /// nothing to show (a share that is down) gives its turn to another hack
+    /// in the run instead of a black screen.
+    fn stand_in(&mut self, hack: &'static Hack, now: Instant) -> &'static Hack {
+        if hack.pictures.is_none() || self.audition.is_some() {
+            self.picture_wait = None;
+            return hack;
+        }
+        let (id, since, gave_up) = self.picture_wait.unwrap_or((hack.id, now, false));
+        let (since, mut gave_up) = if id == hack.id { (since, gave_up) } else { (now, false) };
+        if !gave_up
+            && now.duration_since(since) > PICTURE_WAIT
+            && !self.renderer.as_mut().is_none_or(|r| r.pictures_ready(hack))
+        {
+            eprintln!("layover saver: no pictures for {}, showing another hack", hack.id);
+            gave_up = true;
+        }
+        self.picture_wait = Some((hack.id, since, gave_up));
+        match self.hacks.iter().find(|h| h.pictures.is_none()) {
+            Some(other) if gave_up => other,
+            _ => hack,
+        }
+    }
+
     fn draw(&mut self, now: Instant) {
         if self.exit.is_some() || self.failed.is_some() || self.renderer.is_none() {
             return;
@@ -857,6 +893,7 @@ impl Saver {
                 (hack, fade, elapsed)
             }
         };
+        let hack = self.stand_in(hack, now);
         if hack.board {
             self.refresh_board();
         }

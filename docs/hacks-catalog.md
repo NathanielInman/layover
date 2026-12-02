@@ -124,7 +124,7 @@ xscreensaver feeds these a grab of the desktop (`ext-image-copy-capture` or
 `wlr-screencopy` on Wayland), which would show open windows to anyone walking
 past. Layover never grabs the desktop: Tier I hacks read only from the
 picture folder `[saver] images` names, sit out of the rotation when it is
-unset or has no pictures, and still run through the care pass and the wear
+unset, empty or out of reach, and still run through the care pass and the wear
 test. Guard's Lantern (after Spotlight) is the first, and the template for
 the rest.
 
@@ -137,14 +137,15 @@ function of its module (`hack`, `step_state` for a Tier S hack, `shape`,
 
 - **Where pictures come from.** `crates/layover-hacks/src/pictures.rs`
   searches the folder and its subfolders for JPEG, PNG and WebP, shuffles
-  them per run, and decodes one ahead on a thread: turned upright from EXIF,
+  them once per run (no repeats until every one has had its turn), and decodes one ahead on a thread: turned upright from EXIF,
   transparency on black, stretched to a square layer (2048 texels for up to
   2 slots, 1024 up to 8, 512 above, never more than the canvas needs) with
   a mip chain, the real aspect kept beside it. The wear test, the drawer's
   thumbnails and a picture hack asked for by name without a folder get six
-  generated test cards instead: made-up daylight and dusk landscapes, two of
-  them portrait or square, bright enough to measure honestly and the same
-  every time.
+  generated test cards instead: made-up landscapes (four in daylight, a dusk
+  and a night; two portrait and one square), bright enough to measure honestly
+  and the same every time. A folder that is set but can't be read shows
+  nothing, and the saver gives the turn to another hack.
 - **How they arrive.** Pictures come one at a time, numbered from 0 at the
   start of the hack's turn. Picture `k` sits in slot `k % slots` until
   picture `k + slots` takes it, so the last `slots` pictures are always on

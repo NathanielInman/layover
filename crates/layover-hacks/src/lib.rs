@@ -1006,9 +1006,20 @@ pub fn rotation(ids: &[String]) -> Result<Vec<&'static Hack>, String> {
 
 /// The order the saver runs under `[saver]`: `hacks` (every hack when
 /// empty) without `skip`, and each `often` hack a second time half a round
-/// after the first. Unknown ids, or a rotation left empty, come back as
-/// errors for the config check.
+/// after the first. Picture hacks join when `saver.images` is set. Unknown
+/// ids, or a rotation left empty, come back as errors for the config check.
+/// Reads no files: see [`run_order_with`] for a folder that is out of reach.
 pub fn run_order(saver: &layover_core::config::Saver) -> Result<Vec<&'static Hack>, String> {
+    run_order_with(saver, true)
+}
+
+/// [`run_order`] given whether the picture folder had pictures when it was
+/// last looked at. Without them the picture hacks sit out, unless nothing
+/// else is in the rotation.
+pub fn run_order_with(
+    saver: &layover_core::config::Saver,
+    pictures: bool,
+) -> Result<Vec<&'static Hack>, String> {
     let base = rotation(&saver.hacks)?;
     for (key, ids) in [("skip", &saver.skip), ("often", &saver.often)] {
         if let Some(id) = ids.iter().find(|id| find(id).is_none()) {
@@ -1020,16 +1031,19 @@ pub fn run_order(saver: &layover_core::config::Saver) -> Result<Vec<&'static Hac
         return Err("every hack is left out (saver.skip): keep at least one in the rotation".into());
     }
     // Picture hacks sit out without pictures to show.
-    let base: Vec<_> = if base.iter().any(|h| h.pictures.is_some()) && !pictures::available(saver) {
-        base.into_iter().filter(|h| h.pictures.is_none()).collect()
-    } else {
+    let plain: Vec<_> = base.iter().copied().filter(|h| h.pictures.is_none()).collect();
+    let base = if saver.images_dir().is_none() {
+        if plain.is_empty() {
+            return Err("only picture hacks are in the rotation and saver.images is empty: \
+                        set a picture folder or keep another hack in the rotation"
+                .into());
+        }
+        plain
+    } else if pictures || plain.is_empty() {
         base
+    } else {
+        plain
     };
-    if base.is_empty() {
-        return Err("only picture hacks are left in the rotation and saver.images has no \
-                    pictures: add pictures or keep another hack in the rotation"
-            .into());
-    }
     let n = base.len();
     // A second turn half a round later; with fewer than three hacks it would
     // follow its own first turn, so a star changes nothing there.
@@ -1198,22 +1212,18 @@ mod tests {
         let lone = layover_core::config::Saver { hacks: only.clone(), ..Default::default() };
         assert!(run_order(&lone).unwrap_err().contains("saver.images"));
 
-        let dir = std::env::temp_dir().join(format!("layover-rotation-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        image::RgbaImage::from_pixel(4, 4, image::Rgba([90, 90, 90, 255]))
-            .save(dir.join("one.png"))
-            .unwrap();
-        let with = layover_core::config::Saver {
-            images: dir.to_string_lossy().into(),
-            ..Default::default()
-        };
+        // Set, whether or not it can be reached: run_order reads no files.
+        let with =
+            layover_core::config::Saver { images: "/nowhere/at/all".into(), ..Default::default() };
         let order = run_order(&with).unwrap();
         for h in &pictured {
-            assert!(order.iter().any(|o| o.id == h.id), "{} joins with pictures", h.id);
+            assert!(order.iter().any(|o| o.id == h.id), "{} joins with a folder", h.id);
         }
+        let without = run_order_with(&with, false).unwrap();
+        assert!(without.iter().all(|h| h.pictures.is_none()), "out of reach: they sit out");
         let lone = layover_core::config::Saver { hacks: only, ..with };
-        assert_eq!(run_order(&lone).unwrap().len(), pictured.len());
-        std::fs::remove_dir_all(&dir).unwrap();
+        let left = run_order_with(&lone, false).unwrap();
+        assert_eq!(left.len(), pictured.len(), "never an empty rotation");
     }
 
     #[test]

@@ -1202,7 +1202,13 @@ impl Renderer {
     /// bring the next picture in when one is due and the deck has it ready,
     /// and tell the shader where each one is.
     fn advance_pictures(&mut self, hack: &'static Hack, t: f32, off: [u32; 2]) {
-        let Some(pc) = hack.pictures else { return };
+        let Some(pc) = hack.pictures else {
+            // Its turn is over: the next one starts with fresh pictures.
+            if let Some(r) = self.pic_ring.as_mut() {
+                r.hack = None;
+            }
+            return;
+        };
         let slots = pc.slots.clamp(1, MAX_SLOTS);
         let fresh = self.pic_ring.as_ref().is_none_or(|r| {
             r.hack != Some(hack.id)
@@ -1241,6 +1247,22 @@ impl Renderer {
         ring.u.edge = ring.edge as f32;
         ring.u.count = self.deck.count() as f32;
         self.queue.write_buffer(&self.pic_uniform, 0, bytemuck::bytes_of(&ring.u));
+    }
+
+    /// Whether `hack` has a picture to show, now or on its next frame. Asks
+    /// the deck for one when it hasn't; always true without pictures.
+    pub fn pictures_ready(&mut self, hack: &'static Hack) -> bool {
+        let (Some(pc), Some(off)) = (hack.pictures, self.offscreen.as_ref()) else { return true };
+        let slots = pc.slots.clamp(1, MAX_SLOTS);
+        let ring = self.pic_ring.as_ref().filter(|r| r.hack == Some(hack.id));
+        if ring.is_some_and(|r| r.newest >= 0) {
+            return true;
+        }
+        let edge = ring.map_or_else(
+            || picture_edge(slots, off.size, self.device.limits().max_texture_dimension_2d),
+            |r| r.edge,
+        );
+        self.deck.has(edge)
     }
 
     /// Where the picture hacks get their pictures: the test cards until the

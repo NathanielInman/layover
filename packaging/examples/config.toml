@@ -163,6 +163,9 @@ antialias = true
 # never captures the desktop: a screenshot would show open windows to
 # anyone walking past, so the picture hacks only ever see this folder.
 # Pictures go through the same care pass and limiter as every other hack.
+# A network share works; while it is out of reach they sit out.
+# WARNING: the saver shows these pictures before the lock (line.lock) does
+# its work, so anyone walking past can see whatever is in the folder.
 images = ""
 
 [bar]

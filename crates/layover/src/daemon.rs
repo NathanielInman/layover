@@ -48,11 +48,18 @@ pub enum Msg {
     LineWatch(Sender<String>),
     /// Audition started (true) or its connection closed (false).
     Audition(bool),
+    /// Whether the picture folder has pictures, from the thread that looks.
+    Pictures(bool),
 }
 
 const TICK: Duration = Duration::from_secs(5);
 /// How often the holds are read while a drawer is connected.
 const HOLDS_EVERY: Duration = Duration::from_secs(30);
+
+/// How often the picture folder is looked at while it has pictures, and
+/// while it has none (a share that is down, an empty folder).
+const PICTURES_EVERY: Duration = Duration::from_secs(300);
+const PICTURES_RETRY: Duration = Duration::from_secs(30);
 
 /// The exit status when another daemon holds the socket (EX_TEMPFAIL).
 pub const ALREADY_RUNNING: i32 = 75;
@@ -78,6 +85,10 @@ struct Daemon {
     /// Unix seconds when the daemon started, for the history's clock.
     started_wall: u64,
     rotation: Vec<&'static layover_hacks::Hack>,
+    /// Whether the picture folder had pictures when it was last looked at.
+    pictures: bool,
+    /// The `[saver]` the thread that looks works from.
+    pictures_cfg: std::sync::Arc<std::sync::Mutex<layover_core::config::Saver>>,
     /// Where in the rotation the next run starts.
     next_at: usize,
     /// A hack you asked to start the next run.
@@ -137,7 +148,10 @@ pub fn run(cfg: Config) -> Result<()> {
 
     spawn_listener(listener, tx.clone());
     crate::feeds::start(&cfg.feeds, &tx);
-    let rotation = layover_hacks::run_order(&cfg.saver).map_err(|e| anyhow::anyhow!(e))?;
+    let rotation =
+        layover_hacks::run_order_with(&cfg.saver, false).map_err(|e| anyhow::anyhow!(e))?;
+    let pictures_cfg = std::sync::Arc::new(std::sync::Mutex::new(cfg.saver.clone()));
+    watch_pictures(pictures_cfg.clone(), tx.clone());
     let started_wall = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -160,6 +174,8 @@ pub fn run(cfg: Config) -> Result<()> {
         saver_started: None,
         started_wall,
         rotation,
+        pictures: false,
+        pictures_cfg,
         next_at: 0,
         pinned: None,
         run: Vec::new(),
@@ -221,6 +237,17 @@ impl Daemon {
             }
             Msg::WaylandGone(e) => bail!("lost the Wayland connection: {e}"),
             Msg::Note(n) => log(&n),
+            Msg::Pictures(any) => {
+                if any != self.pictures {
+                    log(if any {
+                        "the picture folder has pictures: the picture hacks join the rotation"
+                    } else {
+                        "no pictures in the picture folder: the picture hacks sit out"
+                    });
+                    self.pictures = any;
+                    self.refresh_rotation();
+                }
+            }
             Msg::Request(req, reply) => {
                 let done = match &req {
                     Request::Rotation { hack, weight } => Some(self.set_weight(hack, *weight)),
@@ -346,13 +373,39 @@ impl Daemon {
         }
         let path = paths::config_file();
         let (text, cfg) = config_edit::plan_weight(&path, id, weight)?;
-        let rotation = layover_hacks::run_order(&cfg.saver).map_err(|e| anyhow::anyhow!(e))?;
+        let rotation = layover_hacks::run_order_with(&cfg.saver, self.pictures)
+            .map_err(|e| anyhow::anyhow!(e))?;
         config_edit::write(&path, &text)?;
         log(&format!("rotation: {id} {}", weight.as_str()));
+        if let Ok(mut c) = self.pictures_cfg.lock() {
+            *c = cfg.saver.clone();
+        }
         self.cfg.saver = cfg.saver;
         self.next_at %= rotation.len().max(1);
         self.rotation = rotation;
         Ok(())
+    }
+
+    /// Take the rotation for what the picture folder has now, keeping the
+    /// hack that comes next. Waits for a run to end: the run's order is
+    /// counted against the rotation it started from.
+    fn refresh_rotation(&mut self) {
+        if !self.run.is_empty() {
+            return;
+        }
+        let Ok(rotation) = layover_hacks::run_order_with(&self.cfg.saver, self.pictures) else {
+            return;
+        };
+        if rotation.iter().map(|h| h.id).eq(self.rotation.iter().map(|h| h.id)) {
+            return;
+        }
+        // The next hack that is still in, from where the rotation stood.
+        let n = self.rotation.len();
+        let next = (0..n)
+            .map(|i| self.rotation[(self.next_at + i) % n].id)
+            .find_map(|id| rotation.iter().position(|h| h.id == id));
+        self.next_at = next.unwrap_or(0);
+        self.rotation = rotation;
     }
 
     /// The order of the next run: the hack you pinned, then the rotation
@@ -385,6 +438,7 @@ impl Daemon {
             self.next_at = (self.next_at + shown) % self.rotation.len();
         }
         self.run.clear();
+        self.refresh_rotation();
     }
 
     /// Pin `id` to start the next run, or with None skip the hack that
@@ -737,6 +791,26 @@ fn lock_running(lock_command: &[String]) -> bool {
         e.file_name().to_str().is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
             && std::fs::read_to_string(e.path().join("comm")).is_ok_and(|c| c.trim_end() == comm)
     })
+}
+/// Looks at the picture folder on a thread of its own: it may be a share,
+/// and a slow or absent one must never hold up the idle line.
+fn watch_pictures(
+    cfg: std::sync::Arc<std::sync::Mutex<layover_core::config::Saver>>,
+    tx: Sender<Msg>,
+) {
+    std::thread::spawn(move || {
+        loop {
+            let saver = match cfg.lock() {
+                Ok(c) => c.clone(),
+                Err(_) => return,
+            };
+            let any = layover_hacks::pictures::available(&saver);
+            if tx.send(Msg::Pictures(any)).is_err() {
+                return;
+            }
+            std::thread::sleep(if any { PICTURES_EVERY } else { PICTURES_RETRY });
+        }
+    });
 }
 
 fn spawn_listener(listener: UnixListener, tx: Sender<Msg>) {

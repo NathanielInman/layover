@@ -216,9 +216,15 @@ searched with its subfolders for JPEG, PNG and WebP, and never capture the
 desktop (`ext-image-copy-capture` and `wlr-screencopy` are out of bounds: a
 grab would show open windows to anyone walking past). When `saver.images` is
 empty or has no pictures they sit out of the rotation; asked for by name
-(`--hack`, Audition) they show generated test cards. The saver shuffles the
-folder per run and decodes one picture ahead on a thread, so a big folder or
-a big file never holds up a frame; a picture that won't open is skipped.
+(`--hack`, Audition) with no folder set they show generated test cards. The
+folder may be a share, so the daemon looks at it on a thread of its own
+(every 5 minutes, every 30 seconds while it has nothing) and takes the
+picture hacks in or out between runs. The saver shuffles the folder once per
+run and goes round it in that order, so no picture repeats until every one
+has had its turn, and it reads and decodes one picture ahead on a thread: a
+picture that won't open is skipped, a folder that drops away mid-turn leaves
+the pictures already on the GPU moving, and one with nothing to show after 6
+seconds gives the turn to another hack in the run, never to test cards.
 Pictures arrive one at a time on the hack's `hold_secs` clock and the last
 `slots` stay on the GPU, so a hack can crossfade or show several at once.
 
@@ -285,8 +291,8 @@ seed so accumulation and fades are measured, instanced line/shape hacks
 limiter and care pass so tests verify that static lines, static meshes, unfaded
 stateful hacks and unfaded particle hacks fail the dwell budget while moving or
 fading ones pass deterministically and Z-occlude near geometry over far geometry.
-Picture hacks run on the generated test cards (daylight-bright, from a fixed
-seed) on their own picture clock, and a picture left still fails the dwell
+Picture hacks run on the generated test cards (daylight, dusk and night, from
+a fixed seed) on their own picture clock, and a picture left still fails the dwell
 budget.
 `layover wear <hack>` runs it against your config and writes a heat map PNG.
 

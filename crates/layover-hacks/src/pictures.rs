@@ -7,14 +7,15 @@
 //! turned upright (EXIF), stretched to a square `edge × edge` layer with its
 //! mip chain, and with its real aspect beside it so the shader can fit it.
 //! A folder deck decodes on a thread one picture ahead; the test cards (the
-//! wear test, thumbnails, and a picture hack asked for by name with no
-//! folder) are generated on the spot from a fixed seed, so they are
-//! deterministic.
+//! wear test, thumbnails, and a picture hack asked for by name when no
+//! folder is set) are generated on the spot from a fixed seed, so they are
+//! deterministic. A folder that is set but can't be read shows nothing.
 
 use anyhow::{Context, Result, bail};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 /// The most pictures a hack can keep on the GPU at once.
 pub const MAX_SLOTS: u32 = 16;
@@ -30,7 +31,7 @@ pub const CARDS: u32 = 6;
 pub const CARD_KEY: &str = "test-cards-1";
 
 /// Stop searching after this many pictures or this many folders deep.
-const MAX_FILES: usize = 20_000;
+const MAX_FILES: usize = 100_000;
 const MAX_DEPTH: usize = 8;
 
 /// One decoded picture: square `edge × edge` RGBA layers, full size first
@@ -94,7 +95,10 @@ fn walk(dir: &Path, depth: usize, found: &mut dyn FnMut(PathBuf) -> bool) -> boo
             if depth < MAX_DEPTH && !walk(&path, depth + 1, found) {
                 return false;
             }
-        } else if is_picture(&path) && path.is_file() && !found(path) {
+        } else if is_picture(&path)
+            && (ft.is_file() || (ft.is_symlink() && path.is_file()))
+            && !found(path)
+        {
             return false;
         }
     }
@@ -112,7 +116,8 @@ pub fn scan(dir: &Path) -> Vec<PathBuf> {
 }
 
 /// Whether `[saver] images` names a folder with at least one picture in it.
-/// The picture hacks sit out of the rotation when it doesn't.
+/// This reads the folder, so a share can make it slow: the daemon calls it
+/// from a thread of its own.
 pub fn available(saver: &layover_core::config::Saver) -> bool {
     let Some(dir) = saver.images_dir() else { return false };
     let mut any = false;
@@ -196,9 +201,9 @@ type Look = (f32, [f32; 3], [f32; 3], [f32; 3], [f32; 3]);
 
 /// Test card `n`: a made-up photograph (sky, a sun, three ridges of hills
 /// with texture, and a bright lake) drawn from a fixed seed. Each card has
-/// its own palette and shape, portrait and square ones among them, and they
-/// are as bright as a daylight photo, so the wear test measures picture
-/// hacks against something honest.
+/// its own palette and shape (portrait and square ones among them, a dusk and
+/// a night), and the daylight ones are as bright as a photo, so the wear
+/// test measures picture hacks against something honest.
 pub fn test_card(n: u32, edge: u32) -> Picture {
     let n = n % CARDS;
     const LOOKS: [Look; CARDS as usize] = [
@@ -257,9 +262,18 @@ pub fn test_card(n: u32, edge: u32) -> Picture {
     Picture::from_rgba(aspect, edge, rgba)
 }
 
-enum Ask {
-    /// The picture at this place in the shuffled order, at this edge.
-    Load { seq: usize, edge: u32 },
+/// How long after a folder had nothing to show before it is tried again.
+const RETRY: Duration =
+    if cfg!(test) { Duration::from_millis(50) } else { Duration::from_secs(15) };
+
+/// Files that won't open in a row before the folder counts as gone (a share
+/// that dropped fails every one of them).
+const MAX_TRIES: usize = 20;
+
+/// The picture at this place in the shuffled order, at this edge.
+struct Ask {
+    seq: usize,
+    edge: u32,
 }
 
 enum Got {
@@ -267,6 +281,8 @@ enum Got {
     Count(usize),
     /// A picture, and the place to ask for next (decode failures skipped).
     Loaded { next: usize, pic: Picture },
+    /// The folder is missing, empty or out of reach.
+    Nothing,
 }
 
 /// Pictures for the renderer, one at a time.
@@ -274,14 +290,19 @@ pub struct Deck {
     kind: Kind,
     /// The next place in the order to hand out.
     seq: usize,
-    /// How many different pictures there are (0 while a folder is searched).
+    /// How many different pictures there are (0 until a folder is searched).
     count: usize,
     ready: Option<Picture>,
 }
 
 enum Kind {
     Cards(HashMap<(u32, u32), Picture>),
-    Folder { ask: mpsc::Sender<Ask>, got: mpsc::Receiver<Got>, asked: Option<u32> },
+    Folder {
+        ask: mpsc::Sender<Ask>,
+        got: mpsc::Receiver<Got>,
+        asked: Option<u32>,
+        retry_at: Option<Instant>,
+    },
 }
 
 impl Default for Deck {
@@ -296,52 +317,20 @@ impl Deck {
         Deck { kind: Kind::Cards(HashMap::new()), seq: 0, count: CARDS as usize, ready: None }
     }
 
-    /// The pictures under `dir` in an order shuffled by `seed`, decoded on a
-    /// thread one ahead. The folder is searched on that thread too, so a
-    /// big one doesn't hold up the first frame. With nothing in it the deck
-    /// falls back to the test cards.
+    /// The pictures under `dir` in an order shuffled by `seed`. The folder
+    /// is searched and its files read on a thread of their own, one picture
+    /// ahead, so a slow share never holds up a frame. A folder that is
+    /// missing, empty or out of reach gives no pictures and is searched
+    /// again every [`RETRY`].
     pub fn folder(dir: PathBuf, seed: f32) -> Deck {
         let (ask_tx, ask_rx) = mpsc::channel::<Ask>();
         let (got_tx, got_rx) = mpsc::channel::<Got>();
         std::thread::Builder::new()
             .name("layover-pictures".into())
-            .spawn(move || {
-                let mut paths = scan(&dir);
-                shuffle(&mut paths, seed);
-                if got_tx.send(Got::Count(paths.len())).is_err() || paths.is_empty() {
-                    if paths.is_empty() {
-                        eprintln!("layover: no pictures in {}; showing test cards", dir.display());
-                    }
-                    return;
-                }
-                while let Ok(Ask::Load { seq, edge }) = ask_rx.recv() {
-                    let mut tried = 0;
-                    let mut at = seq;
-                    let pic = loop {
-                        if tried == paths.len() {
-                            break None;
-                        }
-                        let path = &paths[at % paths.len()];
-                        at += 1;
-                        tried += 1;
-                        match decode(path, edge) {
-                            Ok(p) => break Some(p),
-                            Err(e) => eprintln!("layover: skipping a picture: {e:#}"),
-                        }
-                    };
-                    let Some(pic) = pic else {
-                        eprintln!("layover: no picture in {} would open", dir.display());
-                        let _ = got_tx.send(Got::Count(0));
-                        return;
-                    };
-                    if got_tx.send(Got::Loaded { next: at, pic }).is_err() {
-                        return;
-                    }
-                }
-            })
+            .spawn(move || serve(&dir, seed, &ask_rx, &got_tx))
             .ok();
         Deck {
-            kind: Kind::Folder { ask: ask_tx, got: got_rx, asked: None },
+            kind: Kind::Folder { ask: ask_tx, got: got_rx, asked: None, retry_at: None },
             seq: 0,
             count: 0,
             ready: None,
@@ -352,6 +341,13 @@ impl Deck {
     /// searched).
     pub fn count(&self) -> usize {
         self.count
+    }
+
+    /// Whether the next picture at `edge` is ready to take. Asks for it when
+    /// it isn't.
+    pub fn has(&mut self, edge: u32) -> bool {
+        self.want(edge);
+        matches!(self.kind, Kind::Cards(_)) || self.ready.is_some()
     }
 
     /// The next picture at `edge`, when it is ready. Asks for the one after.
@@ -370,15 +366,15 @@ impl Deck {
     /// Start decoding the next picture at `edge` if nothing is on the way.
     pub fn want(&mut self, edge: u32) {
         self.poll();
-        if let Kind::Folder { ask, asked, .. } = &mut self.kind {
+        if let Kind::Folder { ask, asked, retry_at, .. } = &mut self.kind {
             // A picture decoded for another hack's edge is decoded again.
             if self.ready.as_ref().is_some_and(|p| p.edge != edge) {
                 self.ready = None;
             }
             if self.ready.is_none()
                 && asked.is_none()
-                && self.count > 0
-                && ask.send(Ask::Load { seq: self.seq, edge }).is_ok()
+                && retry_at.is_none_or(|at| Instant::now() >= at)
+                && ask.send(Ask { seq: self.seq, edge }).is_ok()
             {
                 *asked = Some(edge);
             }
@@ -386,30 +382,61 @@ impl Deck {
     }
 
     fn poll(&mut self) {
-        let Kind::Folder { got, asked, .. } = &mut self.kind else { return };
-        loop {
-            match got.try_recv() {
-                Ok(Got::Count(0)) => {
-                    *self = Deck::cards();
-                    return;
-                }
-                Ok(Got::Count(n)) => self.count = n,
-                Ok(Got::Loaded { next, pic }) => {
-                    let wanted = *asked == Some(pic.edge);
+        let Kind::Folder { got, asked, retry_at, .. } = &mut self.kind else { return };
+        while let Ok(msg) = got.try_recv() {
+            match msg {
+                Got::Count(n) => self.count = n,
+                Got::Loaded { next, pic } => {
                     *asked = None;
-                    if wanted {
-                        self.seq = next;
-                        self.ready = Some(pic);
-                    }
+                    *retry_at = None;
+                    self.seq = next;
+                    self.ready = Some(pic);
                 }
-                Err(mpsc::TryRecvError::Empty) => return,
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    if self.count == 0 {
-                        *self = Deck::cards();
-                    }
-                    return;
+                Got::Nothing => {
+                    *asked = None;
+                    *retry_at = Some(Instant::now() + RETRY);
                 }
             }
+        }
+    }
+}
+
+/// The folder deck's thread: search the folder when first asked (and again
+/// when it had nothing), then decode what is asked for.
+fn serve(dir: &Path, seed: f32, asks: &mpsc::Receiver<Ask>, out: &mpsc::Sender<Got>) {
+    let mut paths: Vec<PathBuf> = Vec::new();
+    let mut said = false;
+    while let Ok(Ask { seq, edge }) = asks.recv() {
+        if paths.is_empty() {
+            paths = scan(dir);
+            shuffle(&mut paths, seed);
+            if out.send(Got::Count(paths.len())).is_err() {
+                return;
+            }
+        }
+        let mut answer = Got::Nothing;
+        for at in seq..seq + paths.len().min(MAX_TRIES) {
+            match decode(&paths[at % paths.len()], edge) {
+                Ok(pic) => {
+                    answer = Got::Loaded { next: at + 1, pic };
+                    break;
+                }
+                // The error names the file; only say that one was skipped.
+                Err(_) => eprintln!("layover: skipping a picture that won't open"),
+            }
+        }
+        match &answer {
+            Got::Nothing => {
+                if !said {
+                    eprintln!("layover: no pictures to show from {}", dir.display());
+                }
+                said = true;
+                paths.clear();
+            }
+            _ => said = false,
+        }
+        if out.send(answer).is_err() {
+            return;
         }
     }
 }
@@ -490,35 +517,60 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// Take from `deck` until a picture comes or the time is up.
+    fn wait_for(deck: &mut Deck, millis: u64) -> Option<Picture> {
+        let end = Instant::now() + Duration::from_millis(millis);
+        while Instant::now() < end {
+            if let Some(p) = deck.take(16) {
+                return Some(p);
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        None
+    }
+
     #[test]
-    fn a_folder_deck_skips_broken_files_and_an_empty_one_falls_back_to_cards() {
+    fn a_folder_deck_skips_files_that_wont_open() {
         let dir = tmp("deck");
         std::fs::write(dir.join("broken.jpg"), "not a jpeg").unwrap();
         write_png(&dir.join("good.png"), 8, 8);
         let mut deck = Deck::folder(dir.clone(), 0.5);
-        let start = std::time::Instant::now();
-        let mut got = Vec::new();
-        while got.len() < 3 && start.elapsed().as_secs() < 20 {
-            if let Some(p) = deck.take(16) {
-                got.push(p);
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
+        for _ in 0..3 {
+            let p = wait_for(&mut deck, 20_000).expect("the good picture comes round again");
+            assert!(p.aspect == 1.0 && p.edge == 16);
         }
-        assert_eq!(got.len(), 3, "the good picture comes round again");
-        assert!(got.iter().all(|p| p.aspect == 1.0 && p.edge == 16));
         assert_eq!(deck.count(), 2);
-
-        let empty = tmp("empty");
-        let mut deck = Deck::folder(empty.clone(), 0.5);
-        let start = std::time::Instant::now();
-        let mut first = None;
-        while first.is_none() && start.elapsed().as_secs() < 20 {
-            first = deck.take(16);
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        assert_eq!(first.unwrap().levels, test_card(0, 16).levels);
         std::fs::remove_dir_all(&dir).unwrap();
-        std::fs::remove_dir_all(&empty).unwrap();
+    }
+
+    /// A share that is down never turns into test cards on the screen, and
+    /// is picked up when it comes back.
+    #[test]
+    fn a_folder_out_of_reach_shows_nothing_until_it_is_back() {
+        let dir = tmp("away");
+        std::fs::remove_dir_all(&dir).unwrap();
+        let mut deck = Deck::folder(dir.clone(), 0.5);
+        assert!(wait_for(&mut deck, 300).is_none());
+        assert!(!deck.has(16));
+        std::fs::create_dir_all(&dir).unwrap();
+        write_png(&dir.join("back.png"), 8, 4);
+        assert_eq!(wait_for(&mut deck, 20_000).expect("it is back").aspect, 2.0);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Once round the folder shows every picture once, whatever the seed.
+    #[test]
+    fn a_round_of_the_folder_shows_every_picture_once() {
+        let dir = tmp("round");
+        for w in 1..=6 {
+            write_png(&dir.join(format!("{w}.png")), w * 8, 8);
+        }
+        let mut deck = Deck::folder(dir.clone(), 0.31);
+        let mut seen: Vec<u32> =
+            (0..6).map(|_| wait_for(&mut deck, 20_000).unwrap().aspect as u32).collect();
+        seen.sort_unstable();
+        assert_eq!(seen, [1, 2, 3, 4, 5, 6]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
