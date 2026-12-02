@@ -43,8 +43,10 @@ fn bowed_plate(
     return vec3<f32>(phi, grad.x, grad.y);
 }
 
-// Band-limited cosine using exact analytical screen-space derivative width
-// so energy matches between the 256x72 wear test and 5120x1440 output.
+// Band-limited cosine: threads finer than a pixel or two fade toward their
+// mean instead of aliasing. The sculpting below is not linear, so a small
+// picture is dimmer than a large one (about a third of the light at 256x72 of
+// what 2560x720 shows): the wear test measures it at the size it ships at.
 fn aa_cos(phi: f32, grad: vec2<f32>, px: f32) -> f32 {
     let w = length(grad) * px;
     return cos(phi) * exp(-0.5 * w * w * 0.45);
