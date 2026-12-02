@@ -25,8 +25,10 @@ fn hack(p: vec2<f32>, t: f32) -> vec3<f32> {
             + 0.07 * (fbm(vec2<f32>(x * 1.6, t * 0.06 + fi * 4.0)) - 0.5);
         let d = p.y - center;
         let curtain = smoothstep(-0.07, 0.0, d) * exp(-max(d, 0.0) * 5.5);
-        let rays = 0.3 + 0.7 * fbm(vec2<f32>(p.x * 16.0 + fi * 3.0 - t * 0.4, t * 0.25 + fi));
-        let breathe = 0.5 + 0.5 * sin(p.x * 2.3 + t * 0.6 + fi * 2.1);
+        let rays = 0.3 + 0.7 * fbm(vec2<f32>(p.x * 16.0 + fi * 3.0 - t * 0.4, t * 0.40 + fi));
+        // Each curtain breathes at its own rate: in step, a third of a turn
+        // apart, three of them add up to the same light all the time.
+        let breathe = 0.5 + 0.5 * sin(p.x * 2.3 + t * (0.7 + 0.19 * fi) + fi * 0.9);
         col = col + tint[i] * curtain * rays * breathe * 0.75;
     }
 
