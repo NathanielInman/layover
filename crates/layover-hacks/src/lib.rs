@@ -769,6 +769,20 @@ pub const HACKS: &[Hack] = &[
         mesh: None,
         source: include_str!("hacks/word-drift.wgsl"),
     },
+    Hack {
+        id: "turntable",
+        name: "Turntable",
+        about: "Station notices whose lines spin on their own axes one after another to turn the page (after FlipText by Jamie Zawinski).",
+        text_heavy: true,
+        hue_turn: true,
+        board: false,
+        raymarch: false,
+        feedback: None,
+        particles: None,
+        lines: None,
+        mesh: None,
+        source: include_str!("hacks/turntable.wgsl"),
+    },
 ];
 
 pub fn find(id: &str) -> Option<&'static Hack> {
