@@ -17,7 +17,7 @@ use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState, FrameCallbackData},
     delegate_registry,
     dispatch2::Dispatch2,
-    output::{OutputHandler, OutputState},
+    output::{OutputHandler, OutputInfo, OutputState},
     reexports::{
         calloop::{
             EventLoop,
@@ -68,6 +68,15 @@ const MIN_WATCHDOG: Duration = Duration::from_millis(150);
 /// events stay responsive.
 const MAX_DISPATCH_WAIT: Duration = Duration::from_millis(100);
 
+/// How often the saver checks that it covers every output.
+const COVER_EVERY: Duration = Duration::from_secs(2);
+/// How long it waits for an output to come back when all of them are gone (a
+/// monitor that relinks) before it ends.
+const NO_OUTPUTS: Duration = Duration::from_secs(60);
+/// An output that has taken no frame for this long is showing a frozen one:
+/// the saver ends, and the daemon starts another.
+const FROZEN: Duration = Duration::from_secs(2);
+
 pub struct Options {
     pub hacks: Vec<&'static Hack>,
     pub run_for: Option<Duration>,
@@ -98,6 +107,8 @@ struct Out {
     logical: [i32; 4],
     scale: i32,
     format: Option<wgpu::TextureFormat>,
+    /// The layer surface's size in logical pixels, once configured.
+    size: [u32; 2],
     px: [u32; 2],
 }
 
@@ -108,6 +119,8 @@ struct OutputSlot {
     frame_pending: bool,
     last_vblank: Option<Instant>,
     stalled: bool,
+    /// Since when the output's surface has refused frames.
+    bad_since: Option<Instant>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -335,6 +348,15 @@ struct Saver {
     outputs_state: OutputState,
     conn: Connection,
     qh: QueueHandle<Saver>,
+    compositor: CompositorState,
+    layer_shell: LayerShell,
+    /// The outputs are known; before that they arrive all at once.
+    ready: bool,
+    /// When the coverage was last checked, and since when there is no output.
+    covered: Instant,
+    bare_since: Option<Instant>,
+    /// Hacks this GPU can't draw.
+    bad: Vec<&'static str>,
     instance: wgpu::Instance,
     gpu: Option<Gpu>,
     renderer: Option<Renderer>,
@@ -398,6 +420,12 @@ pub fn run(cfg: &Config, opts: Options) -> Result<()> {
         outputs_state: OutputState::new(&globals, &qh),
         conn: conn.clone(),
         qh: qh.clone(),
+        compositor,
+        layer_shell,
+        ready: false,
+        covered: started,
+        bare_since: None,
+        bad: Vec::new(),
         instance: gpu::instance(),
         gpu: None,
         renderer: None,
@@ -443,49 +471,12 @@ pub fn run(cfg: &Config, opts: Options) -> Result<()> {
     if outputs.is_empty() {
         bail!("the compositor reports no outputs");
     }
+    state.ready = true;
     for output in outputs {
-        let Some(info) = state.outputs_state.info(&output) else { continue };
-        let pos = info.logical_position.unwrap_or(info.location);
-        let size = info.logical_size.unwrap_or_else(|| {
-            let m =
-                info.modes.iter().find(|m| m.current).map(|m| m.dimensions).unwrap_or((1920, 1080));
-            (m.0 / info.scale_factor.max(1), m.1 / info.scale_factor.max(1))
-        });
-        let refresh_mhz = info
-            .modes
-            .iter()
-            .find(|m| m.current)
-            .map(|m| m.refresh_rate)
-            .filter(|&r| r > 0)
-            .map(|r| r as u32);
-        let surface = compositor.create_surface(&qh);
-        let layer = layer_shell.create_layer_surface(
-            &qh,
-            surface,
-            Layer::Overlay,
-            Some("layover"),
-            Some(&output),
-        );
-        layer.set_anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
-        layer.set_exclusive_zone(-1);
-        layer.set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
-        layer.set_size(0, 0);
-        layer.wl_surface().set_buffer_scale(info.scale_factor.max(1));
-        layer.commit();
-        state.outs.push(Out {
-            gpu_surface: None,
-            layer,
-            output,
-            logical: [pos.0, pos.1, size.0, size.1],
-            scale: info.scale_factor.max(1),
-            format: None,
-            px: [0, 0],
-        });
-        state.pace.push(OutputSlot { refresh_mhz, ..Default::default() });
+        state.add_output(output);
     }
-    state.layout_canvas();
     if state.audition.is_some() {
-        state.strip = Some(make_strip(&state, &compositor, &layer_shell, &qh)?);
+        state.strip = Some(make_strip(&state, &qh)?);
     }
 
     let mut event_loop: EventLoop<Saver> =
@@ -512,6 +503,7 @@ pub fn run(cfg: &Config, opts: Options) -> Result<()> {
             state.exit = Some("time is up");
             break;
         }
+        state.cover(now);
         if state.should_draw(now) {
             state.draw(now);
             if state.exit.is_some() || state.failed.is_some() {
@@ -540,14 +532,26 @@ pub fn run(cfg: &Config, opts: Options) -> Result<()> {
     Ok(())
 }
 
+/// Where an output sits on the desktop: x, y, width and height in logical
+/// pixels.
+fn logical(info: &OutputInfo) -> [i32; 4] {
+    let pos = info.logical_position.unwrap_or(info.location);
+    let size = info.logical_size.unwrap_or_else(|| {
+        let m = info.modes.iter().find(|m| m.current).map(|m| m.dimensions).unwrap_or((1920, 1080));
+        (m.0 / info.scale_factor.max(1), m.1 / info.scale_factor.max(1))
+    });
+    [pos.0, pos.1, size.0, size.1]
+}
+
+/// An output's refresh rate in mHz, when it says.
+fn refresh(info: &OutputInfo) -> Option<u32> {
+    let m = info.modes.iter().find(|m| m.current)?;
+    u32::try_from(m.refresh_rate).ok().filter(|&r| r > 0)
+}
+
 /// Audition's strip on the first output: anchored to the bottom, taking no
 /// input, so a click lands on the saver and ends it.
-fn make_strip(
-    state: &Saver,
-    compositor: &CompositorState,
-    layer_shell: &LayerShell,
-    qh: &QueueHandle<Saver>,
-) -> Result<Strip> {
+fn make_strip(state: &Saver, qh: &QueueHandle<Saver>) -> Result<Strip> {
     let shm = state.shm.as_ref().ok_or_else(|| anyhow!("no wl_shm"))?;
     let out = state.outs.first().ok_or_else(|| anyhow!("no output for the strip"))?;
     let widest = layover_hacks::HACKS
@@ -563,8 +567,8 @@ fn make_strip(
     ];
     let (w, h) = crate::hud::size(&probe);
     let (w, h) = (w as u32 + 2 * STRIP_DRIFT as u32, h as u32);
-    let surface = compositor.create_surface(qh);
-    let layer = layer_shell.create_layer_surface(
+    let surface = state.compositor.create_surface(qh);
+    let layer = state.layer_shell.create_layer_surface(
         qh,
         surface,
         Layer::Overlay,
@@ -576,7 +580,7 @@ fn make_strip(
     layer.set_exclusive_zone(-1);
     layer.set_size(w, h);
     layer.set_margin(0, 0, STRIP_BOTTOM, ((out.logical[2] - w as i32) / 2).max(0));
-    let empty = smithay_client_toolkit::compositor::Region::new(compositor)
+    let empty = smithay_client_toolkit::compositor::Region::new(&state.compositor)
         .context("creating the strip's input region")?;
     layer.wl_surface().set_input_region(Some(empty.wl_region()));
     layer.commit();
@@ -740,6 +744,85 @@ impl Saver {
         self.board_dirty = false;
     }
 
+    /// Cover `output` with a layer surface.
+    fn add_output(&mut self, output: wl_output::WlOutput) {
+        if self.outs.iter().any(|o| o.output == output) {
+            return;
+        }
+        let Some(info) = self.outputs_state.info(&output) else { return };
+        let scale = info.scale_factor.max(1);
+        let surface = self.compositor.create_surface(&self.qh);
+        let layer = self.layer_shell.create_layer_surface(
+            &self.qh,
+            surface,
+            Layer::Overlay,
+            Some("layover"),
+            Some(&output),
+        );
+        layer.set_anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
+        layer.set_exclusive_zone(-1);
+        layer.set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
+        layer.set_size(0, 0);
+        layer.wl_surface().set_buffer_scale(scale);
+        layer.commit();
+        self.outs.push(Out {
+            gpu_surface: None,
+            layer,
+            output,
+            logical: logical(&info),
+            scale,
+            format: None,
+            size: [0, 0],
+            px: [0, 0],
+        });
+        self.pace.push(OutputSlot { refresh_mhz: refresh(&info), ..Default::default() });
+        if self.renderer.is_some() {
+            eprintln!("layover saver: covering an output that joined");
+        }
+        self.bare_since = None;
+        self.relayout();
+    }
+
+    /// The output at `idx` is gone, or its surface is: let go of it.
+    fn remove_output(&mut self, idx: usize) {
+        let out = self.outs.remove(idx);
+        self.pace.remove(idx);
+        eprintln!("layover saver: an output left");
+        drop(out);
+        if self.outs.is_empty() {
+            self.bare_since = Some(Instant::now());
+        } else {
+            self.relayout();
+        }
+        let fps = self.target_fps();
+        self.pacer.on_frame_barrier(&self.pace, fps, Instant::now());
+    }
+
+    /// Every output gets a surface, now and then: one that came back, or
+    /// whose surface the compositor closed, must not show a still desktop.
+    fn cover(&mut self, now: Instant) {
+        if now.duration_since(self.covered) < COVER_EVERY {
+            return;
+        }
+        self.covered = now;
+        let outputs: Vec<_> = self.outputs_state.outputs().collect();
+        for output in outputs {
+            self.add_output(output);
+        }
+        if self.bare_since.is_some_and(|t| now.duration_since(t) >= NO_OUTPUTS) {
+            self.exit = Some("no outputs are left");
+        }
+    }
+
+    /// The outputs changed: one picture across all of them again.
+    fn relayout(&mut self) {
+        self.layout_canvas();
+        let (canvas, size) = (self.canvas, self.offscreen_size());
+        if let Some(r) = self.renderer.as_mut() {
+            r.resize(canvas, size);
+        }
+    }
+
     fn layout_canvas(&mut self) {
         let min_x = self.outs.iter().map(|o| o.logical[0]).min().unwrap_or(0);
         let min_y = self.outs.iter().map(|o| o.logical[1]).min().unwrap_or(0);
@@ -796,7 +879,11 @@ impl Saver {
             // them first would hold the first picture back.
             let upfront = if self.audition.is_some() { 1 } else { self.hacks.len() };
             for hack in self.hacks.iter().take(upfront) {
-                renderer.prepare(hack)?;
+                // One hack a driver refuses must not cost the others.
+                if let Err(e) = renderer.prepare(hack) {
+                    eprintln!("layover saver: leaving out {}: {e:#}", hack.id);
+                    self.bad.push(hack.id);
+                }
             }
             self.renderer = Some(renderer);
             self.gpu = Some(gpu);
@@ -847,17 +934,29 @@ impl Saver {
         );
         out.format = Some(format);
         out.px = px;
+        out.size = [w, h];
         self.pace[idx].configured = true;
         Ok(())
     }
 
     /// The hack to draw for `hack`'s turn. A picture hack whose folder has
     /// nothing to show (a share that is down) gives its turn to another hack
-    /// in the run instead of a black screen.
-    fn stand_in(&mut self, hack: &'static Hack, now: Instant) -> &'static Hack {
+    /// in the run instead of a black screen; so does one this GPU can't draw.
+    /// None when nothing can be drawn: black, then, never the desktop.
+    fn stand_in(&mut self, hack: &'static Hack, now: Instant) -> Option<&'static Hack> {
+        if self.bad.contains(&hack.id) {
+            let ok = |h: &&&'static Hack| !self.bad.contains(&h.id);
+            return self
+                .hacks
+                .iter()
+                .filter(|h| h.pictures.is_none())
+                .find(ok)
+                .or_else(|| self.hacks.iter().find(ok))
+                .copied();
+        }
         if hack.pictures.is_none() || self.audition.is_some() {
             self.picture_wait = None;
-            return hack;
+            return Some(hack);
         }
         let (id, since, gave_up) = self.picture_wait.unwrap_or((hack.id, now, false));
         let (since, mut gave_up) = if id == hack.id { (since, gave_up) } else { (now, false) };
@@ -869,9 +968,9 @@ impl Saver {
             gave_up = true;
         }
         self.picture_wait = Some((hack.id, since, gave_up));
-        match self.hacks.iter().find(|h| h.pictures.is_none()) {
-            Some(other) if gave_up => other,
-            _ => hack,
+        match self.hacks.iter().find(|h| h.pictures.is_none() && !self.bad.contains(&h.id)) {
+            Some(other) if gave_up => Some(other),
+            _ => Some(hack),
         }
     }
 
@@ -897,13 +996,14 @@ impl Saver {
             }
         };
         let hack = self.stand_in(hack, now);
-        if hack.board {
+        if hack.is_some_and(|h| h.board) {
             self.refresh_board();
         }
         let phase = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64()
             % 86_400.0;
-        let frame = Frame { hack, t: self.t_offset + elapsed, phase, dt, seed: self.seed };
-        match self.draw_frame(&frame, fade) {
+        let (t, seed) = (self.t_offset + elapsed, self.seed);
+        let frame = hack.map(|hack| Frame { hack, t, phase, dt, seed });
+        match self.draw_frame(frame.as_ref(), fade, now) {
             Ok(presented) => {
                 let fps = self.target_fps();
                 self.pacer.on_presented(&self.pace, presented, fps, Instant::now());
@@ -968,21 +1068,57 @@ impl Saver {
         }
     }
 
-    fn draw_frame(&mut self, frame: &Frame, fade: f32) -> Result<usize> {
+    /// Draws `frame` on every output, or black without one. Comes back with
+    /// how many outputs took it.
+    fn draw_frame(&mut self, frame: Option<&Frame>, fade: f32, now: Instant) -> Result<usize> {
         let gpu = self.gpu.as_ref().expect("gpu is ready");
         let renderer = self.renderer.as_mut().expect("renderer is ready");
         let mut enc = gpu.device.create_command_encoder(&Default::default());
-        renderer.draw_canvas(&mut enc, frame)?;
+        if let Some(f) = frame
+            && let Err(e) = renderer.draw_canvas(&mut enc, f)
+        {
+            eprintln!("layover saver: leaving out {}: {e:#}", f.hack.id);
+            self.bad.push(f.hack.id);
+            return Ok(0);
+        }
         let mut frames = Vec::with_capacity(self.outs.len());
+        // Surfaces to set up again, and whether from scratch.
+        let mut redo: Vec<(usize, bool)> = Vec::new();
         for (i, out) in self.outs.iter().enumerate() {
             let (Some(surface), Some(format)) = (&out.gpu_surface, out.format) else { continue };
-            let texture = match surface.get_current_texture() {
-                wgpu::CurrentSurfaceTexture::Success(t)
-                | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
-                other => {
-                    eprintln!("layover saver: skipping a frame on an output: {other:?}");
-                    continue;
+            use wgpu::CurrentSurfaceTexture as Got;
+            let got = surface.get_current_texture();
+            let problem = match &got {
+                Got::Success(_) | Got::Occluded => None,
+                Got::Suboptimal(_) => {
+                    redo.push((i, false));
+                    None
                 }
+                Got::Outdated | Got::Validation => {
+                    redo.push((i, false));
+                    Some(format!("{got:?}"))
+                }
+                Got::Lost => {
+                    redo.push((i, true));
+                    Some(format!("{got:?}"))
+                }
+                Got::Timeout => Some(format!("{got:?}")),
+            };
+            match problem {
+                None => self.pace[i].bad_since = None,
+                Some(what) => {
+                    if self.pace[i].bad_since.is_none() {
+                        eprintln!("layover saver: an output refused a frame: {what}");
+                    }
+                    let since = *self.pace[i].bad_since.get_or_insert(now);
+                    if now.duration_since(since) >= FROZEN {
+                        bail!("an output stopped taking frames ({what})");
+                    }
+                }
+            }
+            let texture = match got {
+                Got::Success(t) | Got::Suboptimal(t) => t,
+                _ => continue,
             };
             let view = texture.texture.create_view(&Default::default());
             let place = Placement {
@@ -994,7 +1130,23 @@ impl Saver {
                 ],
                 px: out.px,
             };
-            renderer.draw_output(&mut enc, i, &view, format, &place, fade)?;
+            if frame.is_some() {
+                renderer.draw_output(&mut enc, i, &view, format, &place, fade)?;
+            } else {
+                enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("black"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                });
+            }
             frames.push((i, texture));
         }
         gpu.queue.submit(Some(enc.finish()));
@@ -1006,6 +1158,13 @@ impl Saver {
             gpu.queue.present(f);
         }
         let _ = self.conn.flush();
+        for (idx, scratch) in redo {
+            if scratch {
+                self.outs[idx].gpu_surface = None;
+            }
+            let [w, h] = self.outs[idx].size;
+            self.configure_output(idx, w, h)?;
+        }
         Ok(presented)
     }
 
@@ -1072,7 +1231,11 @@ impl OutputHandler for Saver {
     fn output_state(&mut self) -> &mut OutputState {
         &mut self.outputs_state
     }
-    fn new_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
+    fn new_output(&mut self, _: &Connection, _: &QueueHandle<Self>, output: wl_output::WlOutput) {
+        if self.ready {
+            self.add_output(output);
+        }
+    }
     fn update_output(
         &mut self,
         _: &Connection,
@@ -1081,13 +1244,23 @@ impl OutputHandler for Saver {
     ) {
         let Some(idx) = self.outs.iter().position(|o| o.output == output) else { return };
         if let Some(info) = self.outputs_state.info(&output) {
-            self.pace[idx].refresh_mhz = info
-                .modes
-                .iter()
-                .find(|m| m.current)
-                .map(|m| m.refresh_rate)
-                .filter(|&r| r > 0)
-                .map(|r| r as u32);
+            self.pace[idx].refresh_mhz = refresh(&info);
+            let (at, scale) = (logical(&info), info.scale_factor.max(1));
+            let out = &mut self.outs[idx];
+            if (out.logical, out.scale) != (at, scale) {
+                let rescaled = out.scale != scale;
+                (out.logical, out.scale) = (at, scale);
+                out.layer.wl_surface().set_buffer_scale(scale);
+                let [w, h] = out.size;
+                self.relayout();
+                if rescaled
+                    && w > 0
+                    && let Err(e) = self.configure_output(idx, w, h)
+                {
+                    eprintln!("layover saver: an output can't be drawn on: {e:#}");
+                    return self.remove_output(idx);
+                }
+            }
             self.pacer.recompute_cadence(&self.pace, self.target_fps());
         }
     }
@@ -1098,32 +1271,19 @@ impl OutputHandler for Saver {
         output: wl_output::WlOutput,
     ) {
         if let Some(idx) = self.outs.iter().position(|o| o.output == output) {
-            self.outs[idx].gpu_surface = None;
-            self.outs[idx].format = None;
-            self.pace[idx].configured = false;
-            self.pace[idx].frame_pending = false;
-            self.pace[idx].stalled = false;
-            self.pace[idx].last_vblank = None;
-            let fps = self.target_fps();
-            self.pacer.on_frame_barrier(&self.pace, fps, Instant::now());
+            self.remove_output(idx);
         }
     }
 }
 
 impl LayerShellHandler for Saver {
     fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
-        if let Some(idx) = self.outs.iter().position(|o| &o.layer == layer) {
-            self.outs[idx].gpu_surface = None;
-            self.outs[idx].format = None;
-            self.pace[idx].configured = false;
-            self.pace[idx].frame_pending = false;
-            self.pace[idx].stalled = false;
-            self.pace[idx].last_vblank = None;
-            let fps = self.target_fps();
-            self.pacer.on_frame_barrier(&self.pace, fps, Instant::now());
+        if self.strip.as_ref().is_some_and(|s| &s.layer == layer) {
+            self.strip = None;
         }
-        if self.outs.iter().all(|o| o.format.is_none()) {
-            self.exit = Some("the compositor closed the surfaces");
+        // Its output may be going, or may still be there: `cover` looks.
+        if let Some(idx) = self.outs.iter().position(|o| &o.layer == layer) {
+            self.remove_output(idx);
         }
     }
 
@@ -1150,7 +1310,12 @@ impl LayerShellHandler for Saver {
             (w, h)
         };
         if let Err(e) = self.configure_output(idx, w, h) {
-            self.failed = Some(e);
+            if self.gpu.is_none() {
+                self.failed = Some(e);
+            } else {
+                eprintln!("layover saver: an output can't be drawn on: {e:#}");
+                self.remove_output(idx);
+            }
         }
     }
 }
