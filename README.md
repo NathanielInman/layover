@@ -28,8 +28,8 @@ dispatches your work, [Roundhouse](https://github.com/NathanielInman/roundhouse)
 says whether the machine is fit to run it, and Layover looks after the screen
 while you're away.
 
-Layover is early (0.1). It runs on Hyprland; sway and niri should work but
-are untested. `docs/design.md` is the spec.
+Layover is early (0.1). It runs on Hyprland. sway and niri have the protocols
+it needs, but nobody has tested it there. `docs/design.md` is the spec.
 
 ## Why
 
@@ -68,13 +68,24 @@ Every hack wears the panel evenly, gently and briefly.
 
 While a lock screen is up and the screens are on, they turn off after a
 minute: a lock screen doesn't move. Both timings go down to 1 minute or off.
+The session also locks before the machine sleeps and when something runs
+`loginctl lock-session`.
+
+When something goes wrong, Layover tries again and says so. A saver that dies
+is started again, a lock that doesn't come up is run again and never counts
+as locked, and a monitor that wakes itself in the dark is turned off again.
+While one of them keeps failing the moon is amber and its tooltip says which.
 
 Some things hold the line: a window keeping the screen on (a video), an app
 recording from a microphone (a call), Logbook on air, a meeting about to
 start on Timetable (the saver only), and `layover hold`. Playing audio holds
 only the dark, so music never leaves a still desktop on the panel: the saver
-runs instead. Idle inhibitors from windows that hold one all the time (T3
-Code's) are ignored.
+runs instead. Audio never holds the lock, and never keeps a lock screen lit:
+with the shipped settings a desk with music on locks after an hour and its
+screens go off a minute later. Set `lock = "off"` or a later `dark` if you
+listen for longer. Idle inhibitors from windows that hold one all the time
+(T3 Code's) are ignored on Hyprland, which says which window holds one; on
+other compositors every inhibitor holds the line.
 
 ## The line
 
@@ -109,10 +120,19 @@ install -Dm755 target/release/layover target/release/layover-board -t ~/.local/b
 ```
 
 It needs a Vulkan driver, `pactl` (for the audio and microphone holds),
-GTK4 and `gtk4-layer-shell` (for the drawer) and a compositor with `ext-idle-notify-v1`, `wlr-layer-shell` and
-`wlr-output-power-management`.
+GTK4 and `gtk4-layer-shell` (for the drawer) and a compositor with
+`ext-idle-notify-v1`, `wlr-layer-shell` and `wlr-output-power-management`.
 
-Start the daemon with your session, in place of hypridle. With systemd,
+It locks with `hyprlock`, which needs its own config at
+`~/.config/hypr/hyprlock.conf`: without one it exits and nothing locks.
+Another locker goes in `lock_command`, for example `["swaylock"]`. Building
+also needs git, for the commit `layover --version` shows.
+
+Start the daemon with your session, in place of hypridle. It covers
+hypridle's idle timeouts, `lock-session` and locking before sleep. It doesn't
+read D-Bus idle inhibits (`org.freedesktop.ScreenSaver`) or `systemd-inhibit
+--what=idle`, so hold the line by hand for an app that uses only those. With
+systemd,
 copy `packaging/systemd/layover.service` to `~/.config/systemd/user/`, set
 `ExecStart=%h/.local/bin/layover daemon`, and run
 `systemctl --user enable --now layover.service`. Or from Hyprland (0.55+,
@@ -126,8 +146,20 @@ Then add the lamp to waybar from `packaging/examples/waybar-modules.jsonc`
 and `packaging/examples/waybar-style.css`, and run `layover doctor`. It
 checks the config, the daemon and `layover.service`, the three Wayland
 protocols, the Vulkan adapter, `pactl`, Hyprland's socket, the lock command,
-the feeds, the waybar module and the drawer with its libraries, and exits 1
-when something is broken.
+logind, the feeds, the waybar module and the drawer with its libraries, and
+exits 1 when something is broken.
+
+### Upgrading
+
+Build and install as above, then restart what was running:
+
+```sh
+systemctl --user restart layover.service
+pkill -x layover-board     # the drawer starts again when you open it
+layover doctor             # says so when the daemon is another build
+```
+
+Until the restart, the old daemon keeps starting the saver it was built with.
 
 ## Locking, and a YubiKey on the lock screen
 
@@ -157,7 +189,7 @@ bind, press Enter on the empty field and touch the key when the cue shows.
 | Lamp | Means |
 | --- | --- |
 | dim moon | armed, waiting; in the last five minutes it counts down to the saver |
-| amber moon | held (the tooltip says by what; your own hold shows its minutes left), or your config is looser than shipped |
+| amber moon | held (the tooltip says by what; your own hold shows its minutes left), your config is looser than shipped, or something failed (a lock, the saver, part of the config) |
 | frost moon | a hack is running |
 | none | the daemon isn't running |
 
