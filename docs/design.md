@@ -171,7 +171,11 @@ instanced Blinn-Phong + rim lighting over `mesh_camera(t)` and
 `mesh_instance(draw, inst, t)`; a hack that defines
 `mesh_surface(in, cam, front_facing)` shades its own fragments instead, for
 procedural surfaces, and `mesh::sphere` builds a finer sphere for
-`MeshSource::Custom`). A hack with `text_heavy: true` is Tier T: it
+`MeshSource::Custom`), and `pictures: Some(...)` also gets
+`hacks/pictures.wgsl` (Tier I: the newest pictures from `saver.images` on a
+mipmapped texture array, with `pic(k, uv, height)`, `pic_uv`, `pic_cover`,
+`pic_contain` and `pic_crossfade(t)`; "Picture hacks" in
+`docs/hacks-catalog.md` is the guide). A hack with `text_heavy: true` is Tier T: it
 gets the Departure Board's dot font (`FONT`, with punctuation the board never
 shows and an original set of signal marks for rain from `RAIN_FIRST`) and
 `hacks/text.wgsl` (`txt_char` over Layover's own lines in
@@ -205,10 +209,18 @@ Hacks hand off with a fade through black. Text-heavy hacks declare it and use
 saver its order (`--hack` once per turn), starting after the last hack the
 previous run showed, so short runs still reach every hack. `layover next
 <id>` (Play it next time on a sheet) pins a hack to start the next run;
-`layover next` alone skips the hack that would come next. Image hacks (Tier I, once wired) read only from a
-user-configured picture folder and never capture the desktop
-(`ext-image-copy-capture` or `wlr-screencopy` are out of bounds); unconfigured
-or empty folders skip them from rotation.
+`layover next` alone skips the hack that would come next.
+
+Picture hacks (Tier I) read only from the folder `saver.images` names,
+searched with its subfolders for JPEG, PNG and WebP, and never capture the
+desktop (`ext-image-copy-capture` and `wlr-screencopy` are out of bounds: a
+grab would show open windows to anyone walking past). When `saver.images` is
+empty or has no pictures they sit out of the rotation; asked for by name
+(`--hack`, Audition) they show generated test cards. The saver shuffles the
+folder per run and decodes one picture ahead on a thread, so a big folder or
+a big file never holds up a frame; a picture that won't open is skipped.
+Pictures arrive one at a time on the hack's `hold_secs` clock and the last
+`slots` stay on the GPU, so a hack can crossfade or show several at once.
 
 ### The Departure Board
 
@@ -273,6 +285,9 @@ seed so accumulation and fades are measured, instanced line/shape hacks
 limiter and care pass so tests verify that static lines, static meshes, unfaded
 stateful hacks and unfaded particle hacks fail the dwell budget while moving or
 fading ones pass deterministically and Z-occlude near geometry over far geometry.
+Picture hacks run on the generated test cards (daylight-bright, from a fixed
+seed) on their own picture clock, and a picture left still fails the dwell
+budget.
 `layover wear <hack>` runs it against your config and writes a heat map PNG.
 
 ## Config
@@ -309,8 +324,8 @@ defaults.
   reads a custom module's tooltip as Pango markup, so `bar` escapes it and
   sets the first line (the state and why) in bold.
 - `layover doctor`: one `ok`, `fail` or `info` line per check: the config
-  and its hacks, the daemon (a `status` request) and `layover.service`, the
-  compositor's `ext_idle_notifier_v1`, `zwlr_layer_shell_v1` and
+  and its hacks, the picture folder, the daemon (a `status` request) and
+  `layover.service`, the compositor's `ext_idle_notifier_v1`, `zwlr_layer_shell_v1` and
   `zwlr_output_power_manager_v1` (or `line.dark_command`), a Vulkan adapter,
   `pactl`, Hyprland's socket when `holds.inhibitors` is on, the lock and dark
   commands, the feeds, the waybar module, `layover-board` and GTK 4 with

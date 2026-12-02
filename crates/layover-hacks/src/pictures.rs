@@ -1,0 +1,538 @@
+//! Tier I: pictures for the image hacks, from the folder `[saver] images`
+//! names and nothing else. Layover never captures the desktop
+//! (`ext-image-copy-capture`, `wlr-screencopy`): a grab would show open
+//! windows to anyone walking past.
+//!
+//! The [`Deck`] hands the renderer one picture at a time, already decoded,
+//! turned upright (EXIF), stretched to a square `edge × edge` layer with its
+//! mip chain, and with its real aspect beside it so the shader can fit it.
+//! A folder deck decodes on a thread one picture ahead; the test cards (the
+//! wear test, thumbnails, and a picture hack asked for by name with no
+//! folder) are generated on the spot from a fixed seed, so they are
+//! deterministic.
+
+use anyhow::{Context, Result, bail};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+
+/// The most pictures a hack can keep on the GPU at once.
+pub const MAX_SLOTS: u32 = 16;
+
+/// The file types a picture folder is searched for.
+pub const EXTENSIONS: [&str; 4] = ["jpg", "jpeg", "png", "webp"];
+
+/// How many test cards there are before they repeat.
+pub const CARDS: u32 = 6;
+
+/// Changes when the test cards do, so cached thumbnails of picture hacks
+/// are drawn again.
+pub const CARD_KEY: &str = "test-cards-1";
+
+/// Stop searching after this many pictures or this many folders deep.
+const MAX_FILES: usize = 20_000;
+const MAX_DEPTH: usize = 8;
+
+/// One decoded picture: square `edge × edge` RGBA layers, full size first
+/// and halved down to 1 × 1, and the aspect (width / height) it really has.
+#[derive(Clone, Debug)]
+pub struct Picture {
+    pub aspect: f32,
+    pub edge: u32,
+    pub levels: Vec<Vec<u8>>,
+}
+
+impl Picture {
+    /// Build the mip chain under a full-size `edge × edge` RGBA layer.
+    fn from_rgba(aspect: f32, edge: u32, rgba: Vec<u8>) -> Picture {
+        let mut levels = vec![rgba];
+        let mut e = edge;
+        while e > 1 {
+            let half = e / 2;
+            let src = levels.last().expect("a level");
+            let mut out = vec![0u8; (half * half * 4) as usize];
+            for y in 0..half as usize {
+                for x in 0..half as usize {
+                    for c in 0..4 {
+                        let at = |xx: usize, yy: usize| src[(yy * e as usize + xx) * 4 + c] as u32;
+                        let sum = at(2 * x, 2 * y)
+                            + at(2 * x + 1, 2 * y)
+                            + at(2 * x, 2 * y + 1)
+                            + at(2 * x + 1, 2 * y + 1);
+                        out[(y * half as usize + x) * 4 + c] = ((sum + 2) / 4) as u8;
+                    }
+                }
+            }
+            levels.push(out);
+            e = half;
+        }
+        Picture { aspect, edge, levels }
+    }
+}
+
+/// Whether `path` names a picture by its extension.
+pub fn is_picture(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| EXTENSIONS.iter().any(|x| x.eq_ignore_ascii_case(e)))
+}
+
+/// Walk `dir` and its subfolders, calling `found` for each picture until it
+/// returns false. Hidden files and folders are skipped.
+fn walk(dir: &Path, depth: usize, found: &mut dyn FnMut(PathBuf) -> bool) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else { return true };
+    let mut entries: Vec<_> = entries.flatten().collect();
+    entries.sort_by_key(|e| e.file_name());
+    for e in entries {
+        if e.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
+        let path = e.path();
+        // Follow a symlinked picture, never a symlinked folder (no loops).
+        let Ok(ft) = e.file_type() else { continue };
+        if ft.is_dir() {
+            if depth < MAX_DEPTH && !walk(&path, depth + 1, found) {
+                return false;
+            }
+        } else if is_picture(&path) && path.is_file() && !found(path) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Every picture under `dir`, sorted, up to a limit.
+pub fn scan(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    walk(dir, 0, &mut |p| {
+        out.push(p);
+        out.len() < MAX_FILES
+    });
+    out
+}
+
+/// Whether `[saver] images` names a folder with at least one picture in it.
+/// The picture hacks sit out of the rotation when it doesn't.
+pub fn available(saver: &layover_core::config::Saver) -> bool {
+    let Some(dir) = saver.images_dir() else { return false };
+    let mut any = false;
+    walk(&dir, 0, &mut |_| {
+        any = true;
+        false
+    });
+    any
+}
+
+/// Decode the picture at `path` into an `edge × edge` layer.
+pub fn decode(path: &Path, edge: u32) -> Result<Picture> {
+    let reader = image::ImageReader::open(path)
+        .with_context(|| format!("opening {}", path.display()))?
+        .with_guessed_format()?;
+    let mut decoder = reader.into_decoder()?;
+    let orientation = image::ImageDecoder::orientation(&mut decoder)?;
+    let mut img = image::DynamicImage::from_decoder(decoder)?;
+    img.apply_orientation(orientation);
+    let (w, h) = (img.width(), img.height());
+    if w == 0 || h == 0 {
+        bail!("{} is empty", path.display());
+    }
+    let mut rgba = img.thumbnail_exact(edge, edge).to_rgba8().into_raw();
+    // Transparent parts sit on black.
+    for px in rgba.as_chunks_mut::<4>().0 {
+        let a = px[3] as u32;
+        for c in &mut px[..3] {
+            *c = ((*c as u32 * a + 127) / 255) as u8;
+        }
+        px[3] = 255;
+    }
+    Ok(Picture::from_rgba(w as f32 / h as f32, edge, rgba))
+}
+
+fn hash(mut x: u32) -> u32 {
+    x ^= x >> 16;
+    x = x.wrapping_mul(0x7feb_352d);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x846c_a68b);
+    x ^ (x >> 16)
+}
+
+/// Smooth value noise in 0..1 on a lattice of `seed`.
+fn noise(x: f32, y: f32, seed: u32) -> f32 {
+    let (xi, yi) = (x.floor(), y.floor());
+    let (fx, fy) = (x - xi, y - yi);
+    let (ux, uy) = (fx * fx * (3.0 - 2.0 * fx), fy * fy * (3.0 - 2.0 * fy));
+    let at = |i: f32, j: f32| {
+        let h = hash(
+            (i as i32 as u32).wrapping_mul(73_856_093)
+                ^ (j as i32 as u32).wrapping_mul(19_349_663)
+                ^ seed.wrapping_mul(83_492_791),
+        );
+        h as f32 / u32::MAX as f32
+    };
+    let a = at(xi, yi);
+    let b = at(xi + 1.0, yi);
+    let c = at(xi, yi + 1.0);
+    let d = at(xi + 1.0, yi + 1.0);
+    a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy
+}
+
+fn fbm(x: f32, y: f32, seed: u32) -> f32 {
+    let (mut sum, mut amp, mut f) = (0.0, 0.5, 1.0);
+    for o in 0..4 {
+        sum += amp * noise(x * f, y * f, seed + o);
+        amp *= 0.5;
+        f *= 2.03;
+    }
+    sum
+}
+
+fn mix3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+    let t = t.clamp(0.0, 1.0);
+    [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t)
+}
+
+/// A test card's look: aspect, sky top, sky at the horizon, near ridge, sun.
+type Look = (f32, [f32; 3], [f32; 3], [f32; 3], [f32; 3]);
+
+/// Test card `n`: a made-up photograph (sky, a sun, three ridges of hills
+/// with texture, and a bright lake) drawn from a fixed seed. Each card has
+/// its own palette and shape, portrait and square ones among them, and they
+/// are as bright as a daylight photo, so the wear test measures picture
+/// hacks against something honest.
+pub fn test_card(n: u32, edge: u32) -> Picture {
+    let n = n % CARDS;
+    const LOOKS: [Look; CARDS as usize] = [
+        (1.5, [0.32, 0.52, 0.86], [0.92, 0.90, 0.84], [0.16, 0.30, 0.14], [1.0, 0.97, 0.88]),
+        (4.0 / 3.0, [0.30, 0.18, 0.42], [0.98, 0.62, 0.34], [0.12, 0.08, 0.12], [1.0, 0.86, 0.60]),
+        (2.0 / 3.0, [0.58, 0.70, 0.86], [0.96, 0.97, 0.98], [0.82, 0.86, 0.92], [1.0, 1.0, 0.96]),
+        (
+            16.0 / 9.0,
+            [0.10, 0.36, 0.52],
+            [0.66, 0.84, 0.86],
+            [0.08, 0.26, 0.30],
+            [0.98, 0.98, 0.90],
+        ),
+        (1.0, [0.62, 0.46, 0.30], [0.96, 0.84, 0.62], [0.36, 0.20, 0.10], [1.0, 0.94, 0.78]),
+        (0.8, [0.06, 0.08, 0.20], [0.36, 0.40, 0.58], [0.04, 0.05, 0.08], [0.92, 0.94, 1.0]),
+    ];
+    let (aspect, top, horizon, near, sun) = LOOKS[n as usize];
+    let seed = 101 + n * 7;
+    let sun_at = [aspect * (0.25 + 0.5 * (hash(seed) % 100) as f32 / 100.0), 0.68];
+    let mut rgba = Vec::with_capacity((edge * edge * 4) as usize);
+    for j in 0..edge {
+        // Row 0 is the top of the picture.
+        let y = 1.0 - (j as f32 + 0.5) / edge as f32;
+        for i in 0..edge {
+            let x = (i as f32 + 0.5) / edge as f32 * aspect;
+            let mut c = mix3(horizon, top, ((y - 0.45) / 0.55).powf(0.8));
+            let cloud = fbm(x * 3.0, y * 6.0, seed) - 0.45;
+            c = mix3(c, [0.95, 0.95, 0.95], cloud * 1.6 * (y - 0.45).max(0.0) * 2.0);
+            let d = ((x - sun_at[0]).powi(2) + (y - sun_at[1]).powi(2)).sqrt();
+            c = mix3(c, sun, 1.0 - ((d - 0.05) / 0.012).clamp(0.0, 1.0));
+            c = mix3(c, sun, 0.35 * (-d * 9.0).exp());
+            // Three ridges, far to near, each darker and more textured.
+            for (k, (base, height)) in [(0.50, 0.10), (0.40, 0.12), (0.26, 0.10)].iter().enumerate()
+            {
+                let k = k as u32;
+                let ridge = base + height * fbm(x * (1.5 + k as f32), 0.0, seed + 10 + k);
+                if y < ridge {
+                    let far = 1.0 - (k as f32 + 1.0) / 3.0;
+                    let ground = mix3(near, horizon, far * 0.7);
+                    let grain = fbm(x * 40.0, y * 40.0, seed + 20 + k);
+                    c = [0, 1, 2].map(|q| ground[q] * (0.7 + 0.6 * grain));
+                }
+            }
+            // A lake in front that mirrors the sky.
+            if y < 0.14 {
+                let ripple = noise(x * 60.0, y * 300.0, seed + 30);
+                let sky = mix3(horizon, top, 0.3);
+                c = mix3(sky, [1.0, 1.0, 1.0], ripple * 0.35);
+            }
+            for v in c {
+                rgba.push((v.clamp(0.0, 1.0) * 255.0).round() as u8);
+            }
+            rgba.push(255);
+        }
+    }
+    Picture::from_rgba(aspect, edge, rgba)
+}
+
+enum Ask {
+    /// The picture at this place in the shuffled order, at this edge.
+    Load { seq: usize, edge: u32 },
+}
+
+enum Got {
+    /// How many pictures the folder has.
+    Count(usize),
+    /// A picture, and the place to ask for next (decode failures skipped).
+    Loaded { next: usize, pic: Picture },
+}
+
+/// Pictures for the renderer, one at a time.
+pub struct Deck {
+    kind: Kind,
+    /// The next place in the order to hand out.
+    seq: usize,
+    /// How many different pictures there are (0 while a folder is searched).
+    count: usize,
+    ready: Option<Picture>,
+}
+
+enum Kind {
+    Cards(HashMap<(u32, u32), Picture>),
+    Folder { ask: mpsc::Sender<Ask>, got: mpsc::Receiver<Got>, asked: Option<u32> },
+}
+
+impl Default for Deck {
+    fn default() -> Self {
+        Deck::cards()
+    }
+}
+
+impl Deck {
+    /// The test cards, in order.
+    pub fn cards() -> Deck {
+        Deck { kind: Kind::Cards(HashMap::new()), seq: 0, count: CARDS as usize, ready: None }
+    }
+
+    /// The pictures under `dir` in an order shuffled by `seed`, decoded on a
+    /// thread one ahead. The folder is searched on that thread too, so a
+    /// big one doesn't hold up the first frame. With nothing in it the deck
+    /// falls back to the test cards.
+    pub fn folder(dir: PathBuf, seed: f32) -> Deck {
+        let (ask_tx, ask_rx) = mpsc::channel::<Ask>();
+        let (got_tx, got_rx) = mpsc::channel::<Got>();
+        std::thread::Builder::new()
+            .name("layover-pictures".into())
+            .spawn(move || {
+                let mut paths = scan(&dir);
+                shuffle(&mut paths, seed);
+                if got_tx.send(Got::Count(paths.len())).is_err() || paths.is_empty() {
+                    if paths.is_empty() {
+                        eprintln!("layover: no pictures in {}; showing test cards", dir.display());
+                    }
+                    return;
+                }
+                while let Ok(Ask::Load { seq, edge }) = ask_rx.recv() {
+                    let mut tried = 0;
+                    let mut at = seq;
+                    let pic = loop {
+                        if tried == paths.len() {
+                            break None;
+                        }
+                        let path = &paths[at % paths.len()];
+                        at += 1;
+                        tried += 1;
+                        match decode(path, edge) {
+                            Ok(p) => break Some(p),
+                            Err(e) => eprintln!("layover: skipping a picture: {e:#}"),
+                        }
+                    };
+                    let Some(pic) = pic else {
+                        eprintln!("layover: no picture in {} would open", dir.display());
+                        let _ = got_tx.send(Got::Count(0));
+                        return;
+                    };
+                    if got_tx.send(Got::Loaded { next: at, pic }).is_err() {
+                        return;
+                    }
+                }
+            })
+            .ok();
+        Deck {
+            kind: Kind::Folder { ask: ask_tx, got: got_rx, asked: None },
+            seq: 0,
+            count: 0,
+            ready: None,
+        }
+    }
+
+    /// How many different pictures the deck has (0 until a folder is
+    /// searched).
+    pub fn count(&self) -> usize {
+        self.count
+    }
+
+    /// The next picture at `edge`, when it is ready. Asks for the one after.
+    pub fn take(&mut self, edge: u32) -> Option<Picture> {
+        self.poll();
+        if let Kind::Cards(cache) = &mut self.kind {
+            let n = (self.seq % CARDS as usize) as u32;
+            self.seq += 1;
+            return Some(cache.entry((n, edge)).or_insert_with(|| test_card(n, edge)).clone());
+        }
+        let pic = self.ready.take_if(|p| p.edge == edge);
+        self.want(edge);
+        pic
+    }
+
+    /// Start decoding the next picture at `edge` if nothing is on the way.
+    pub fn want(&mut self, edge: u32) {
+        self.poll();
+        if let Kind::Folder { ask, asked, .. } = &mut self.kind {
+            // A picture decoded for another hack's edge is decoded again.
+            if self.ready.as_ref().is_some_and(|p| p.edge != edge) {
+                self.ready = None;
+            }
+            if self.ready.is_none()
+                && asked.is_none()
+                && self.count > 0
+                && ask.send(Ask::Load { seq: self.seq, edge }).is_ok()
+            {
+                *asked = Some(edge);
+            }
+        }
+    }
+
+    fn poll(&mut self) {
+        let Kind::Folder { got, asked, .. } = &mut self.kind else { return };
+        loop {
+            match got.try_recv() {
+                Ok(Got::Count(0)) => {
+                    *self = Deck::cards();
+                    return;
+                }
+                Ok(Got::Count(n)) => self.count = n,
+                Ok(Got::Loaded { next, pic }) => {
+                    let wanted = *asked == Some(pic.edge);
+                    *asked = None;
+                    if wanted {
+                        self.seq = next;
+                        self.ready = Some(pic);
+                    }
+                }
+                Err(mpsc::TryRecvError::Empty) => return,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    if self.count == 0 {
+                        *self = Deck::cards();
+                    }
+                    return;
+                }
+            }
+        }
+    }
+}
+
+/// Fisher-Yates from a fixed seed: each run its own order.
+fn shuffle<T>(items: &mut [T], seed: f32) {
+    let mut state = hash((seed.fract() * 1e7) as u32 ^ 0x9e37_79b9) | 1;
+    for i in (1..items.len()).rev() {
+        state = hash(state.wrapping_add(i as u32));
+        items.swap(i, state as usize % (i + 1));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("layover-pictures-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write_png(path: &Path, w: u32, h: u32) {
+        let img = image::RgbaImage::from_fn(w, h, |x, y| {
+            image::Rgba([(x * 255 / w) as u8, (y * 255 / h) as u8, 90, 255])
+        });
+        img.save(path).unwrap();
+    }
+
+    #[test]
+    fn test_cards_are_deterministic_and_carry_their_aspect() {
+        let a = test_card(2, 64);
+        let b = test_card(2, 64);
+        assert_eq!(a.levels, b.levels);
+        assert!(a.aspect < 1.0, "card 2 is portrait");
+        assert_eq!(a.levels.len(), 7, "64 down to 1");
+        assert_eq!(a.levels.last().unwrap().len(), 4);
+        let mean: f32 = a.levels[0]
+            .chunks(4)
+            .map(|p| (p[0] as f32 + p[1] as f32 + p[2] as f32) / 765.0)
+            .sum::<f32>()
+            / (64.0 * 64.0);
+        assert!(mean > 0.3, "a daylight card is bright: {mean}");
+    }
+
+    #[test]
+    fn a_folder_is_searched_with_its_subfolders_and_hidden_files_skipped() {
+        let dir = tmp("scan");
+        std::fs::create_dir_all(dir.join("trip/day2")).unwrap();
+        std::fs::create_dir_all(dir.join(".thumbs")).unwrap();
+        write_png(&dir.join("a.png"), 4, 2);
+        write_png(&dir.join("trip/day2/b.PNG"), 2, 4);
+        write_png(&dir.join(".thumbs/c.png"), 2, 2);
+        std::fs::write(dir.join("notes.txt"), "not a picture").unwrap();
+        let found = scan(&dir);
+        assert_eq!(found, vec![dir.join("a.png"), dir.join("trip/day2/b.PNG")]);
+        let saver = |images: &str| layover_core::config::Saver {
+            images: images.into(),
+            ..Default::default()
+        };
+        assert!(available(&saver(dir.to_str().unwrap())));
+        assert!(!available(&saver("")));
+        assert!(!available(&saver(dir.join("trip/nowhere").to_str().unwrap())));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_decoded_picture_is_square_with_its_real_aspect() {
+        let dir = tmp("decode");
+        write_png(&dir.join("wide.png"), 40, 10);
+        let pic = decode(&dir.join("wide.png"), 32).unwrap();
+        assert_eq!((pic.edge, pic.aspect), (32, 4.0));
+        assert_eq!(pic.levels[0].len(), 32 * 32 * 4);
+        assert!(decode(&dir.join("missing.png"), 32).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_folder_deck_skips_broken_files_and_an_empty_one_falls_back_to_cards() {
+        let dir = tmp("deck");
+        std::fs::write(dir.join("broken.jpg"), "not a jpeg").unwrap();
+        write_png(&dir.join("good.png"), 8, 8);
+        let mut deck = Deck::folder(dir.clone(), 0.5);
+        let start = std::time::Instant::now();
+        let mut got = Vec::new();
+        while got.len() < 3 && start.elapsed().as_secs() < 20 {
+            if let Some(p) = deck.take(16) {
+                got.push(p);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(got.len(), 3, "the good picture comes round again");
+        assert!(got.iter().all(|p| p.aspect == 1.0 && p.edge == 16));
+        assert_eq!(deck.count(), 2);
+
+        let empty = tmp("empty");
+        let mut deck = Deck::folder(empty.clone(), 0.5);
+        let start = std::time::Instant::now();
+        let mut first = None;
+        while first.is_none() && start.elapsed().as_secs() < 20 {
+            first = deck.take(16);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(first.unwrap().levels, test_card(0, 16).levels);
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&empty).unwrap();
+    }
+
+    #[test]
+    fn shuffles_are_stable_per_seed() {
+        let mut a: Vec<u32> = (0..20).collect();
+        let mut b = a.clone();
+        shuffle(&mut a, 0.25);
+        shuffle(&mut b, 0.25);
+        assert_eq!(a, b);
+        let mut c: Vec<u32> = (0..20).collect();
+        shuffle(&mut c, 0.75);
+        assert_ne!(a, c);
+        let mut sorted = a.clone();
+        sorted.sort();
+        assert_eq!(sorted, (0..20).collect::<Vec<_>>());
+    }
+}

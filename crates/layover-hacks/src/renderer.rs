@@ -4,6 +4,7 @@
 
 use crate::board::BoardData;
 use crate::mesh::MeshVertex;
+use crate::pictures::{Deck, MAX_SLOTS, Picture};
 use crate::{Hack, LineBlend, MeshCull};
 use anyhow::{Result, anyhow};
 use bytemuck::{Pod, Zeroable};
@@ -100,6 +101,21 @@ struct Globals {
     _pad: [f32; 2],
 }
 
+/// `Pictures` in `hacks/pictures.wgsl`.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct PicsU {
+    newest: f32,
+    hold: f32,
+    fade: f32,
+    slots: f32,
+    edge: f32,
+    count: f32,
+    _pad: [f32; 2],
+    /// Per slot: aspect, arrival time, picture number, unused.
+    slot: [[f32; 4]; MAX_SLOTS as usize],
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Limit {
@@ -131,6 +147,7 @@ const PARTICLES: &str = include_str!("hacks/particles.wgsl");
 const LINES: &str = include_str!("hacks/lines.wgsl");
 const MESH: &str = include_str!("hacks/mesh.wgsl");
 const TEXT: &str = include_str!("hacks/text.wgsl");
+const PICTURES: &str = include_str!("hacks/pictures.wgsl");
 
 /// Every shader a hack is built with besides its own: a change here changes
 /// how every hack looks, so cached thumbnails key on it.
@@ -143,6 +160,8 @@ pub fn shared_source_key() -> String {
         LINES,
         MESH,
         TEXT,
+        PICTURES,
+        crate::pictures::CARD_KEY,
         include_str!("limiter.wgsl"),
         include_str!("care.wgsl"),
     ]
@@ -308,12 +327,39 @@ struct MeshGlobals {
     capacity: usize,
 }
 
+/// The pictures on the GPU for the picture hack on screen: a texture array
+/// of `slots` square layers and where each picture came from.
+struct PicRing {
+    /// The hack whose turn this is; `None` after a reset starts it over.
+    hack: Option<&'static str>,
+    slots: u32,
+    edge: u32,
+    tex: wgpu::Texture,
+    bg: wgpu::BindGroup,
+    /// The latest picture to arrive this turn, -1 before the first.
+    newest: i64,
+    u: PicsU,
+}
+
+/// The layer size for a picture hack: about the canvas's longer side, less
+/// for hacks that keep many pictures (each is shown smaller), never past
+/// what the GPU allows.
+fn picture_edge(slots: u32, off: [u32; 2], max_dim: u32) -> u32 {
+    let cap = match slots {
+        0..=2 => 2048,
+        3..=8 => 1024,
+        _ => 512,
+    };
+    off[0].max(off[1]).next_power_of_two().clamp(256, cap).min(max_dim.max(1))
+}
+
 pub struct Renderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
     care: CareSettings,
     canvas: [f32; 2],
     offscreen: Option<Offscreen>,
+    hack_bgl: wgpu::BindGroupLayout,
     hack_layout: wgpu::PipelineLayout,
     hack_bg: wgpu::BindGroup,
     /// Hacks that read the Departure Board's cells get a second group.
@@ -323,6 +369,7 @@ pub struct Renderer {
     /// Tier S feedback state ping-pong resources.
     feedback_bgl: wgpu::BindGroupLayout,
     feedback_hack_layout: wgpu::PipelineLayout,
+    step_bgl: wgpu::BindGroupLayout,
     step_layout: wgpu::PipelineLayout,
     step_globals: wgpu::Buffer,
     step_stride: usize,
@@ -356,6 +403,12 @@ pub struct Renderer {
     mesh_pipes: HashMap<&'static str, wgpu::RenderPipeline>,
     mesh_buffers: HashMap<&'static str, MeshBuffers>,
     depth: Option<DepthBuffer>,
+    /// Tier I pictures: where they come from and the ones on the GPU.
+    pic_bgl: wgpu::BindGroupLayout,
+    pic_sampler: wgpu::Sampler,
+    pic_uniform: wgpu::Buffer,
+    deck: Deck,
+    pic_ring: Option<PicRing>,
     globals: wgpu::Buffer,
     limit: wgpu::Buffer,
     gain: wgpu::Buffer,
@@ -609,6 +662,39 @@ impl Renderer {
             immediate_size: 0,
         });
 
+        let pic_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("pictures"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: vert_frag,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: vert_frag,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                uniform_entry(2, vert_frag),
+            ],
+        });
+        let pic_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("pictures"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
+        });
+        let pic_uniform = buffer(device, "pictures", size_of::<PicsU>() as u64, uni);
+
         let limit = buffer(device, "limit", size_of::<Limit>() as u64, uni);
         let gain = buffer(
             device,
@@ -682,6 +768,7 @@ impl Renderer {
             care,
             canvas: [1.0, 1.0],
             offscreen: None,
+            hack_bgl,
             hack_layout,
             hack_bg,
             board_layout,
@@ -689,6 +776,7 @@ impl Renderer {
             board_bg,
             feedback_bgl,
             feedback_hack_layout,
+            step_bgl,
             step_layout,
             step_globals,
             step_stride,
@@ -719,6 +807,11 @@ impl Renderer {
             mesh_pipes: HashMap::new(),
             mesh_buffers: HashMap::new(),
             depth: None,
+            pic_bgl,
+            pic_sampler,
+            pic_uniform,
+            deck: Deck::cards(),
+            pic_ring: None,
             globals,
             limit,
             gain,
@@ -1072,6 +1165,93 @@ impl Renderer {
         self.mesh_globals = Some(MeshGlobals { buf, bg, capacity });
     }
 
+    fn new_ring(&self, slots: u32, edge: u32) -> PicRing {
+        let tex = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("pictures"),
+            size: wgpu::Extent3d { width: edge, height: edge, depth_or_array_layers: slots },
+            mip_level_count: edge.ilog2() + 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let view = tex.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        });
+        let bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("pictures"),
+            layout: &self.pic_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.pic_sampler),
+                },
+                wgpu::BindGroupEntry { binding: 2, resource: self.pic_uniform.as_entire_binding() },
+            ],
+        });
+        PicRing { hack: None, slots, edge, tex, bg, newest: -1, u: PicsU::zeroed() }
+    }
+
+    /// Hand a picture hack its pictures: start its turn over when it is new,
+    /// bring the next picture in when one is due and the deck has it ready,
+    /// and tell the shader where each one is.
+    fn advance_pictures(&mut self, hack: &'static Hack, t: f32, off: [u32; 2]) {
+        let Some(pc) = hack.pictures else { return };
+        let slots = pc.slots.clamp(1, MAX_SLOTS);
+        let fresh = self.pic_ring.as_ref().is_none_or(|r| {
+            r.hack != Some(hack.id)
+                || (r.newest >= 0 && t < r.u.slot[(r.newest % r.slots as i64) as usize][1])
+        });
+        if fresh {
+            let edge = picture_edge(slots, off, self.device.limits().max_texture_dimension_2d);
+            let mut ring = match self.pic_ring.take() {
+                Some(r) if r.slots == slots && r.edge == edge => r,
+                _ => self.new_ring(slots, edge),
+            };
+            ring.hack = Some(hack.id);
+            ring.newest = -1;
+            ring.u = PicsU::zeroed();
+            self.pic_ring = Some(ring);
+        }
+        let ring = self.pic_ring.as_mut().expect("the ring is ready");
+        loop {
+            let due = ring.newest < 0
+                || (pc.fill && ring.newest + 1 < slots as i64)
+                || t >= ring.u.slot[(ring.newest % slots as i64) as usize][1] + pc.hold_secs;
+            if !due {
+                self.deck.want(ring.edge);
+                break;
+            }
+            let Some(pic) = self.deck.take(ring.edge) else { break };
+            ring.newest += 1;
+            let slot = (ring.newest % slots as i64) as u32;
+            upload_picture(&self.queue, &ring.tex, slot, &pic);
+            ring.u.slot[slot as usize] = [pic.aspect, t, ring.newest as f32, 0.0];
+        }
+        ring.u.newest = ring.newest as f32;
+        ring.u.hold = pc.hold_secs;
+        ring.u.fade = pc.fade_secs;
+        ring.u.slots = slots as f32;
+        ring.u.edge = ring.edge as f32;
+        ring.u.count = self.deck.count() as f32;
+        self.queue.write_buffer(&self.pic_uniform, 0, bytemuck::bytes_of(&ring.u));
+    }
+
+    /// Where the picture hacks get their pictures: the test cards until the
+    /// saver hands over a folder.
+    pub fn set_pictures(&mut self, deck: Deck) {
+        self.deck = deck;
+        if let Some(r) = self.pic_ring.as_mut() {
+            r.hack = None;
+        }
+    }
+
     /// Compile a hack ahead of time. A shader error comes back as an error
     /// instead of taking the process down.
     pub fn prepare(&mut self, hack: &'static Hack) -> Result<()> {
@@ -1083,6 +1263,21 @@ impl Renderer {
         }
         if hack.particles.is_some() && hack.feedback.is_none() {
             return Err(anyhow!("hack {} uses particles without feedback", hack.id));
+        }
+        if let Some(pc) = hack.pictures {
+            if hack.board || hack.particles.is_some() {
+                return Err(anyhow!(
+                    "hack {} cannot mix pictures with board or particles",
+                    hack.id
+                ));
+            }
+            if !(1..=MAX_SLOTS).contains(&pc.slots) {
+                return Err(anyhow!(
+                    "hack {} wants {} picture slots (1 to {MAX_SLOTS})",
+                    hack.id,
+                    pc.slots
+                ));
+            }
         }
         if let Some(lines) = hack.lines
             && lines.count == 0
@@ -1141,6 +1336,12 @@ impl Renderer {
         let particles = if hack.particles.is_some() { PARTICLES } else { "" };
         let lines = if hack.lines.is_some() { LINES } else { "" };
         let mesh = if hack.mesh.is_some() { MESH } else { "" };
+        // Pictures take the group after the feedback state when there is one.
+        let pictures = if hack.pictures.is_some() {
+            PICTURES.replace("PIC_GROUP", if hack.feedback.is_some() { "2" } else { "1" })
+        } else {
+            String::new()
+        };
         let step_main = if hack.particles.is_some() {
             format!("{PARTICLE_MAIN}\n{RESOLVE_MAIN}")
         } else if hack.feedback.is_some() {
@@ -1157,13 +1358,37 @@ impl Renderer {
             Some(_) => format!("{MESH_MAIN}\n{MESH_FRAGMENT}"),
         };
         let source = format!(
-            "{PRELUDE}\n{raymarch}\n{board}\n{font}\n{text}\n{feedback}\n{particles}\n{lines}\n{mesh}\n{}\n{step_main}\n{HACK_MAIN}\n{line_main}\n{mesh_main}",
+            "{PRELUDE}\n{raymarch}\n{board}\n{font}\n{text}\n{feedback}\n{particles}\n{lines}\n{mesh}\n{pictures}\n{}\n{step_main}\n{HACK_MAIN}\n{line_main}\n{mesh_main}",
             hack.source
         );
         let module = self.device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some(hack.id),
             source: wgpu::ShaderSource::Wgsl(source.into()),
         });
+        // A picture hack's layouts: its usual groups, then the pictures.
+        let with_pictures = |groups: &[&wgpu::BindGroupLayout]| {
+            let mut all: Vec<Option<&wgpu::BindGroupLayout>> =
+                groups.iter().map(|g| Some(*g)).collect();
+            all.push(Some(&self.pic_bgl));
+            self.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("pictures"),
+                bind_group_layouts: &all,
+                immediate_size: 0,
+            })
+        };
+        let pic_layouts = hack.pictures.map(|_| match hack.feedback {
+            Some(_) => (
+                with_pictures(&[&self.hack_bgl, &self.feedback_bgl]),
+                with_pictures(&[&self.step_bgl, &self.feedback_bgl]),
+                with_pictures(&[&self.mesh_global_bgl, &self.feedback_bgl]),
+            ),
+            None => (
+                with_pictures(&[&self.hack_bgl]),
+                with_pictures(&[&self.step_bgl]),
+                with_pictures(&[&self.mesh_global_bgl]),
+            ),
+        });
+        let step_layout = pic_layouts.as_ref().map_or(&self.step_layout, |l| &l.1);
         let (step_pipe, particle_pipe, resolve_pipe) = if hack.particles.is_some() {
             (
                 None,
@@ -1183,19 +1408,15 @@ impl Renderer {
         } else {
             (
                 hack.feedback.map(|_| {
-                    self.build_pipeline(
-                        hack.id,
-                        &self.step_layout,
-                        &module,
-                        "fs_step",
-                        STATE_FORMAT,
-                    )
+                    self.build_pipeline(hack.id, step_layout, &module, "fs_step", STATE_FORMAT)
                 }),
                 None,
                 None,
             )
         };
-        let hack_layout = if hack.board {
+        let hack_layout = if let Some(l) = &pic_layouts {
+            &l.0
+        } else if hack.board {
             &self.board_layout
         } else if hack.feedback.is_some() {
             &self.feedback_hack_layout
@@ -1205,7 +1426,9 @@ impl Renderer {
         let pipe = self.build_pipeline(hack.id, hack_layout, &module, "fs_hack", OFFSCREEN_FORMAT);
         let line_pipe =
             hack.lines.map(|l| self.build_line_pipeline(hack.id, hack_layout, &module, l.blend));
-        let mesh_layout = if hack.board {
+        let mesh_layout = if let Some(l) = &pic_layouts {
+            &l.2
+        } else if hack.board {
             &self.board_mesh_layout
         } else if hack.feedback.is_some() {
             &self.feedback_mesh_layout
@@ -1260,6 +1483,9 @@ impl Renderer {
         self.prepare(frame.hack)?;
         let off_size =
             self.offscreen.as_ref().ok_or_else(|| anyhow!("resize before drawing"))?.size;
+        self.advance_pictures(frame.hack, frame.t, off_size);
+        // A picture hack's pictures sit in the group after its others.
+        let pic_group: u32 = if frame.hack.feedback.is_some() { 2 } else { 1 };
 
         if let Some(fb) = frame.hack.feedback {
             let state_size = match fb.max_height {
@@ -1401,6 +1627,11 @@ impl Renderer {
                     pass.set_pipeline(step_pipe);
                     pass.set_bind_group(0, &self.step_bg, &[i * self.step_stride as u32]);
                     pass.set_bind_group(1, fb_bg, &[]);
+                    if frame.hack.pictures.is_some()
+                        && let Some(ring) = &self.pic_ring
+                    {
+                        pass.set_bind_group(2, &ring.bg, &[]);
+                    }
                     pass.draw(0..3, 0..1);
                     self.state_front = dst;
                 }
@@ -1468,6 +1699,11 @@ impl Renderer {
                 };
                 pass.set_bind_group(1, fb_bg, &[]);
             }
+            if frame.hack.pictures.is_some()
+                && let Some(ring) = &self.pic_ring
+            {
+                pass.set_bind_group(pic_group, &ring.bg, &[]);
+            }
             pass.draw(0..3, 0..1);
             if frame.hack.mesh.is_none()
                 && let Some(lines) = frame.hack.lines
@@ -1532,6 +1768,11 @@ impl Renderer {
                     };
                     pass.set_bind_group(1, fb_bg, &[]);
                 }
+                if frame.hack.pictures.is_some()
+                    && let Some(ring) = &self.pic_ring
+                {
+                    pass.set_bind_group(pic_group, &ring.bg, &[]);
+                }
                 for (d, dr) in mb.draws.iter().enumerate() {
                     let dyn_off = (d * self.step_stride) as u32;
                     pass.set_bind_group(0, &mg.bg, &[dyn_off]);
@@ -1574,6 +1815,11 @@ impl Renderer {
                     };
                     pass.set_bind_group(1, fb_bg, &[]);
                 }
+                if frame.hack.pictures.is_some()
+                    && let Some(ring) = &self.pic_ring
+                {
+                    pass.set_bind_group(pic_group, &ring.bg, &[]);
+                }
                 pass.draw(0..4, 0..lines.count);
             }
         }
@@ -1612,6 +1858,9 @@ impl Renderer {
 
     /// Forget ping-pong feedback state, for a new run.
     pub fn reset_state(&mut self) {
+        if let Some(r) = self.pic_ring.as_mut() {
+            r.hack = None;
+        }
         self.state_hack = None;
         self.state_front = 0;
         self.state_frame = 0;
@@ -1711,5 +1960,41 @@ impl Renderer {
 
     pub fn queue(&self) -> &wgpu::Queue {
         &self.queue
+    }
+}
+
+/// Write every mip level of `pic` into layer `slot`.
+fn upload_picture(queue: &wgpu::Queue, tex: &wgpu::Texture, slot: u32, pic: &Picture) {
+    for (level, data) in pic.levels.iter().enumerate().take(tex.mip_level_count() as usize) {
+        let e = (pic.edge >> level).max(1);
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: tex,
+                mip_level: level as u32,
+                origin: wgpu::Origin3d { x: 0, y: 0, z: slot },
+                aspect: wgpu::TextureAspect::All,
+            },
+            data,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(4 * e),
+                rows_per_image: Some(e),
+            },
+            wgpu::Extent3d { width: e, height: e, depth_or_array_layers: 1 },
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::picture_edge;
+
+    #[test]
+    fn picture_layers_follow_the_canvas_and_shrink_for_many_slots() {
+        assert_eq!(picture_edge(2, [256, 72], 8192), 256);
+        assert_eq!(picture_edge(2, [5120, 1440], 8192), 2048);
+        assert_eq!(picture_edge(8, [2560, 1440], 8192), 1024);
+        assert_eq!(picture_edge(16, [2560, 1440], 8192), 512);
+        assert_eq!(picture_edge(1, [5120, 1440], 1024), 1024);
     }
 }

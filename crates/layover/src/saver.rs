@@ -770,6 +770,11 @@ impl Saver {
             renderer.resize(self.canvas, self.offscreen_size());
             renderer.set_dim(if self.cheap { feeds::CHEAP_DIM } else { 1.0 });
             renderer.set_antialias(self.cfg.saver.antialias);
+            // Picture hacks read `[saver] images` and nothing else; without
+            // it (a picture hack asked for by name) they show test cards.
+            if let Some(dir) = self.cfg.saver.images_dir() {
+                renderer.set_pictures(layover_hacks::pictures::Deck::folder(dir, self.seed));
+            }
             renderer.reset_limiter();
             renderer.reset_state();
             // Audition prepares each hack as it comes up: building all of

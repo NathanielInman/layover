@@ -49,7 +49,7 @@ impl Filter {
 }
 
 /// The families in the order the chips show them.
-const KINDS: [&str; 6] = ["Fields", "3D", "Growth", "Particles", "Lines", "Text"];
+const KINDS: [&str; 7] = ["Fields", "3D", "Growth", "Particles", "Lines", "Pictures", "Text"];
 
 fn kind_label(h: &HackView) -> String {
     match h.kind.as_str() {

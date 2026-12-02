@@ -3,6 +3,7 @@
 pub mod board;
 pub mod gpu;
 pub mod mesh;
+pub mod pictures;
 pub mod polyhedra;
 pub mod renderer;
 pub mod text;
@@ -81,6 +82,28 @@ pub struct Mesh {
     pub cull: MeshCull,
 }
 
+/// Configuration for a Tier I picture hack: pictures from `[saver] images`
+/// (never the desktop) on a texture array, with the `pic_*` helpers in
+/// `hacks/pictures.wgsl`. Pictures arrive one at a time: picture `k` (0, 1,
+/// 2, ... in this hack's turn) lives in slot `k % slots` until picture
+/// `k + slots` takes its place.
+#[derive(Clone, Copy, Debug)]
+pub struct Pictures {
+    /// How many of the newest pictures stay on the GPU (1 to
+    /// [`pictures::MAX_SLOTS`]): 2 lets one crossfade into the next, more
+    /// lets a hack show several at once (a pile, a carousel).
+    pub slots: u32,
+    /// Seconds each picture leads before the next arrives. A slow folder
+    /// can make it longer, never shorter.
+    pub hold_secs: f32,
+    /// Seconds `pic_crossfade(t)` takes to go from 0 to 1 after a picture
+    /// arrives; 0 cuts.
+    pub fade_secs: f32,
+    /// Fill every slot back to back at the start of the turn instead of one
+    /// per `hold_secs` (a carousel starts full; a pile builds up).
+    pub fill: bool,
+}
+
 /// A hack: a WGSL `hack(p, t)` function and what the renderer needs to know
 /// about it.
 #[derive(Debug)]
@@ -107,6 +130,9 @@ pub struct Hack {
     pub lines: Option<Lines>,
     /// Uses Tier M depth-buffered 3D meshes (`mesh_camera`, `mesh_instance`).
     pub mesh: Option<Mesh>,
+    /// Uses Tier I pictures from `[saver] images` (`pic`, `pic_uv`,
+    /// `pic_crossfade`). Sits out of the rotation without a picture folder.
+    pub pictures: Option<Pictures>,
     pub source: &'static str,
 }
 
@@ -142,6 +168,7 @@ pub const HACKS: &[Hack] = &[
         particles: None,
         lines: None,
         mesh: None,
+        pictures: None,
         source: include_str!("hacks/night-mail.wgsl"),
     },
     Hack {
@@ -156,6 +183,7 @@ pub const HACKS: &[Hack] = &[
         particles: None,
         lines: None,
         mesh: None,
+        pictures: None,
         source: include_str!("hacks/frost-aurora.wgsl"),
     },
     Hack {
@@ -170,6 +198,7 @@ pub const HACKS: &[Hack] = &[
         particles: None,
         lines: None,
         mesh: None,
+        pictures: None,
         source: include_str!("hacks/signal-lamps.wgsl"),
     },
     Hack {
@@ -184,6 +213,7 @@ pub const HACKS: &[Hack] = &[
         particles: None,
         lines: None,
         mesh: None,
+        pictures: None,
         source: include_str!("hacks/starfield.wgsl"),
     },
     Hack {
@@ -198,6 +228,7 @@ pub const HACKS: &[Hack] = &[
         particles: None,
         lines: None,
         mesh: None,
+        pictures: None,
         source: include_str!("hacks/menger-vault.wgsl"),
     },
     Hack {
@@ -212,6 +243,7 @@ pub const HACKS: &[Hack] = &[
         particles: None,
         lines: None,
         mesh: None,
+        pictures: None,
         source: include_str!("hacks/quasi-lattice.wgsl"),
     },
     Hack {
@@ -226,6 +258,7 @@ pub const HACKS: &[Hack] = &[
         particles: None,
         lines: None,
         mesh: None,
+        pictures: None,
         source: include_str!("hacks/ripple-tank.wgsl"),
     },
     Hack {
@@ -240,6 +273,7 @@ pub const HACKS: &[Hack] = &[
         particles: None,
         lines: None,
         mesh: None,
+        pictures: None,
         source: include_str!("hacks/moire-loom.wgsl"),
     },
     Hack {
@@ -254,6 +288,7 @@ pub const HACKS: &[Hack] = &[
         particles: None,
         lines: None,
         mesh: None,
+        pictures: None,
         source: include_str!("hacks/julia-filigree.wgsl"),
     },
     Hack {
@@ -268,6 +303,7 @@ pub const HACKS: &[Hack] = &[
         particles: None,
         lines: None,
         mesh: None,
+        pictures: None,
         source: include_str!("hacks/prism-barrel.wgsl"),
     },
     Hack {
@@ -282,6 +318,7 @@ pub const HACKS: &[Hack] = &[
         particles: None,
         lines: None,
         mesh: None,
+        pictures: None,
         source: include_str!("hacks/helix-tunnel.wgsl"),
     },
     Hack {
@@ -296,6 +333,7 @@ pub const HACKS: &[Hack] = &[
         particles: None,
         lines: None,
         mesh: None,
+        pictures: None,
         source: include_str!("hacks/pulsar-ridge.wgsl"),
     },
     Hack {
@@ -310,6 +348,7 @@ pub const HACKS: &[Hack] = &[
         particles: None,
         lines: None,
         mesh: None,
+        pictures: None,
         source: include_str!("hacks/truchet-weave.wgsl"),
     },
     Hack {
@@ -324,6 +363,7 @@ pub const HACKS: &[Hack] = &[
         particles: None,
         lines: None,
         mesh: None,
+        pictures: None,
         source: include_str!("hacks/voronoi-glass.wgsl"),
     },
     Hack {
@@ -338,6 +378,7 @@ pub const HACKS: &[Hack] = &[
         particles: None,
         lines: None,
         mesh: None,
+        pictures: None,
         source: include_str!("hacks/apollonian-lace.wgsl"),
     },
     Hack {
@@ -352,6 +393,7 @@ pub const HACKS: &[Hack] = &[
         particles: None,
         lines: None,
         mesh: None,
+        pictures: None,
         source: include_str!("hacks/marble-vein.wgsl"),
     },
     Hack {
@@ -366,6 +408,7 @@ pub const HACKS: &[Hack] = &[
         particles: None,
         lines: None,
         mesh: None,
+        pictures: None,
         source: include_str!("hacks/flux-grid.wgsl"),
     },
     Hack {
@@ -380,6 +423,7 @@ pub const HACKS: &[Hack] = &[
         particles: None,
         lines: None,
         mesh: None,
+        pictures: None,
         source: include_str!("hacks/lava-drift.wgsl"),
     },
     Hack {
@@ -394,6 +438,7 @@ pub const HACKS: &[Hack] = &[
         particles: None,
         lines: None,
         mesh: None,
+        pictures: None,
         source: include_str!("hacks/klein-fold.wgsl"),
     },
     Hack {
@@ -414,6 +459,7 @@ pub const HACKS: &[Hack] = &[
         particles: None,
         lines: None,
         mesh: None,
+        pictures: None,
         source: include_str!("hacks/reagent-bloom.wgsl"),
     },
     Hack {
@@ -434,6 +480,7 @@ pub const HACKS: &[Hack] = &[
         particles: None,
         lines: None,
         mesh: None,
+        pictures: None,
         source: include_str!("hacks/fault-strata.wgsl"),
     },
     Hack {
@@ -454,6 +501,7 @@ pub const HACKS: &[Hack] = &[
         particles: None,
         lines: None,
         mesh: None,
+        pictures: None,
         source: include_str!("hacks/ember-plume.wgsl"),
     },
     Hack {
@@ -474,6 +522,7 @@ pub const HACKS: &[Hack] = &[
         particles: None,
         lines: None,
         mesh: None,
+        pictures: None,
         source: include_str!("hacks/spore-cloud.wgsl"),
     },
     Hack {
@@ -494,6 +543,7 @@ pub const HACKS: &[Hack] = &[
         particles: None,
         lines: None,
         mesh: None,
+        pictures: None,
         source: include_str!("hacks/crystal-reef.wgsl"),
     },
     Hack {
@@ -514,6 +564,7 @@ pub const HACKS: &[Hack] = &[
         particles: Some(Particles { count: 16384 }),
         lines: None,
         mesh: None,
+        pictures: None,
         source: include_str!("hacks/flame-veil.wgsl"),
     },
     Hack {
@@ -534,6 +585,7 @@ pub const HACKS: &[Hack] = &[
         particles: Some(Particles { count: 4096 }),
         lines: None,
         mesh: None,
+        pictures: None,
         source: include_str!("hacks/star-shell.wgsl"),
     },
     Hack {
@@ -554,6 +606,7 @@ pub const HACKS: &[Hack] = &[
         particles: Some(Particles { count: 12288 }),
         lines: None,
         mesh: None,
+        pictures: None,
         source: include_str!("hacks/tidal-spiral.wgsl"),
     },
     Hack {
@@ -574,6 +627,7 @@ pub const HACKS: &[Hack] = &[
         particles: Some(Particles { count: 12288 }),
         lines: None,
         mesh: None,
+        pictures: None,
         source: include_str!("hacks/silk-flurry.wgsl"),
     },
     Hack {
@@ -594,6 +648,7 @@ pub const HACKS: &[Hack] = &[
         particles: Some(Particles { count: 576 }),
         lines: None,
         mesh: None,
+        pictures: None,
         source: include_str!("hacks/fluid-beads.wgsl"),
     },
     Hack {
@@ -614,6 +669,7 @@ pub const HACKS: &[Hack] = &[
         particles: Some(Particles { count: 640 }),
         lines: None,
         mesh: None,
+        pictures: None,
         source: include_str!("hacks/silver-shoal.wgsl"),
     },
     Hack {
@@ -634,6 +690,7 @@ pub const HACKS: &[Hack] = &[
         particles: Some(Particles { count: 512 }),
         lines: None,
         mesh: None,
+        pictures: None,
         source: include_str!("hacks/wisp-swarm.wgsl"),
     },
     Hack {
@@ -648,6 +705,7 @@ pub const HACKS: &[Hack] = &[
         particles: None,
         lines: Some(Lines { count: 256, blend: LineBlend::Alpha }),
         mesh: None,
+        pictures: None,
         source: include_str!("hacks/ribbon-trace.wgsl"),
     },
     Hack {
@@ -662,6 +720,7 @@ pub const HACKS: &[Hack] = &[
         particles: None,
         lines: Some(Lines { count: 544, blend: LineBlend::Max }),
         mesh: None,
+        pictures: None,
         source: include_str!("hacks/cycloid-rose.wgsl"),
     },
     Hack {
@@ -676,6 +735,7 @@ pub const HACKS: &[Hack] = &[
         particles: None,
         lines: Some(Lines { count: 1440, blend: LineBlend::Max }),
         mesh: None,
+        pictures: None,
         source: include_str!("hacks/hyper-cell.wgsl"),
     },
     Hack {
@@ -690,6 +750,7 @@ pub const HACKS: &[Hack] = &[
         particles: None,
         lines: Some(Lines { count: 960, blend: LineBlend::Max }),
         mesh: None,
+        pictures: None,
         source: include_str!("hacks/phase-knot.wgsl"),
     },
     Hack {
@@ -710,6 +771,7 @@ pub const HACKS: &[Hack] = &[
             ],
             cull: MeshCull::Back,
         }),
+        pictures: None,
         source: include_str!("hacks/conduit-run.wgsl"),
     },
     Hack {
@@ -724,6 +786,7 @@ pub const HACKS: &[Hack] = &[
         particles: None,
         lines: None,
         mesh: Some(Mesh { draws: VALENCE_SPIN_DRAWS, cull: MeshCull::Back }),
+        pictures: None,
         source: include_str!("hacks/valence-spin.wgsl"),
     },
     Hack {
@@ -738,6 +801,7 @@ pub const HACKS: &[Hack] = &[
         particles: None,
         lines: None,
         mesh: Some(Mesh { draws: polyhedra::MESH_DRAWS, cull: MeshCull::None }),
+        pictures: None,
         source: include_str!("hacks/facet-bloom.wgsl"),
     },
     Hack {
@@ -758,6 +822,7 @@ pub const HACKS: &[Hack] = &[
             ],
             cull: MeshCull::Back,
         }),
+        pictures: None,
         source: include_str!("hacks/far-meridian.wgsl"),
     },
     Hack {
@@ -772,6 +837,7 @@ pub const HACKS: &[Hack] = &[
         particles: None,
         lines: None,
         mesh: Some(Mesh { draws: HIVE_WIRE_DRAWS, cull: MeshCull::Back }),
+        pictures: None,
         source: include_str!("hacks/hive-wire.wgsl"),
     },
     Hack {
@@ -786,6 +852,7 @@ pub const HACKS: &[Hack] = &[
         particles: None,
         lines: None,
         mesh: None,
+        pictures: None,
         source: include_str!("hacks/departure-board.wgsl"),
     },
     Hack {
@@ -800,6 +867,7 @@ pub const HACKS: &[Hack] = &[
         particles: None,
         lines: None,
         mesh: None,
+        pictures: None,
         source: include_str!("hacks/cipher-rain.wgsl"),
     },
     Hack {
@@ -814,6 +882,7 @@ pub const HACKS: &[Hack] = &[
         particles: None,
         lines: None,
         mesh: None,
+        pictures: None,
         source: include_str!("hacks/dispatch-crawl.wgsl"),
     },
     Hack {
@@ -828,6 +897,7 @@ pub const HACKS: &[Hack] = &[
         particles: None,
         lines: None,
         mesh: None,
+        pictures: None,
         source: include_str!("hacks/word-drift.wgsl"),
     },
     Hack {
@@ -842,6 +912,7 @@ pub const HACKS: &[Hack] = &[
         particles: None,
         lines: None,
         mesh: None,
+        pictures: None,
         source: include_str!("hacks/turntable.wgsl"),
     },
 ];
@@ -933,6 +1004,17 @@ pub fn run_order(saver: &layover_core::config::Saver) -> Result<Vec<&'static Hac
     if base.is_empty() {
         return Err("every hack is left out (saver.skip): keep at least one in the rotation".into());
     }
+    // Picture hacks sit out without pictures to show.
+    let base: Vec<_> = if base.iter().any(|h| h.pictures.is_some()) && !pictures::available(saver) {
+        base.into_iter().filter(|h| h.pictures.is_none()).collect()
+    } else {
+        base
+    };
+    if base.is_empty() {
+        return Err("only picture hacks are left in the rotation and saver.images has no \
+                    pictures: add pictures or keep another hack in the rotation"
+            .into());
+    }
     let n = base.len();
     // A second turn half a round later; with fewer than three hacks it would
     // follow its own first turn, so a star changes nothing there.
@@ -952,7 +1034,9 @@ pub fn run_order(saver: &layover_core::config::Saver) -> Result<Vec<&'static Hac
 /// The family a hack belongs to, from what the renderer gives it: the
 /// drawer's filter chips.
 pub fn kind(h: &Hack) -> &'static str {
-    if h.board || h.text_heavy {
+    if h.pictures.is_some() {
+        "Pictures"
+    } else if h.board || h.text_heavy {
         "Text"
     } else if h.mesh.is_some() || h.raymarch {
         "3D"
@@ -981,7 +1065,7 @@ mod tests {
 
     #[test]
     fn skipped_hacks_leave_and_starred_ones_come_twice_half_a_round_apart() {
-        let all = rotation(&[]).unwrap();
+        let all = run_order(&saver(&[], &[])).unwrap();
         let order = run_order(&saver(&["starfield"], &[])).unwrap();
         assert_eq!(order.len(), all.len() - 1);
         assert!(order.iter().all(|h| h.id != "starfield"));
@@ -1023,7 +1107,10 @@ mod tests {
     #[test]
     fn every_hack_has_a_family() {
         for h in HACKS {
-            assert!(["Text", "3D", "Particles", "Growth", "Lines", "Fields"].contains(&kind(h)));
+            assert!(
+                ["Text", "3D", "Particles", "Growth", "Lines", "Fields", "Pictures"]
+                    .contains(&kind(h))
+            );
         }
         assert_eq!(kind(find("departure-board").unwrap()), "Text");
     }
@@ -1082,6 +1169,22 @@ mod tests {
         for h in HACKS {
             if let Some(l) = h.lines {
                 assert!(l.count > 0, "{} has zero line instances", h.id);
+            }
+        }
+    }
+
+    #[test]
+    fn picture_hacks_fit_the_slots_and_mix_with_nothing_that_takes_their_group() {
+        for h in HACKS {
+            if let Some(p) = h.pictures {
+                assert!((1..=pictures::MAX_SLOTS).contains(&p.slots), "{} slots", h.id);
+                assert!(p.hold_secs >= 1.0, "{} holds each picture at least a second", h.id);
+                assert!(p.fade_secs >= 0.0 && p.fade_secs <= p.hold_secs, "{} fade", h.id);
+                assert!(
+                    !h.board && h.particles.is_none(),
+                    "{} mixes pictures with board or particles",
+                    h.id
+                );
             }
         }
     }

@@ -64,6 +64,7 @@ fn config(checks: &mut Vec<Check>) -> Config {
     if let Err(e) = layover_hacks::run_order(&cfg.saver) {
         checks.push(Check::fail("hacks", format!("[saver] {e}")));
     }
+    checks.push(pictures(&cfg.saver));
     match cfg.loosened().len() {
         0 => {}
         n => checks.push(Check::info(
@@ -75,6 +76,24 @@ fn config(checks: &mut Vec<Check>) -> Config {
         )),
     }
     cfg
+}
+
+/// The picture folder: how many pictures the picture hacks have, or why
+/// they sit out.
+fn pictures(saver: &layover_core::config::Saver) -> Check {
+    let Some(dir) = saver.images_dir() else {
+        return Check::info("pictures", "no [saver] images folder: the picture hacks sit out");
+    };
+    if !dir.is_dir() {
+        return Check::fail("pictures", format!("[saver] images: {} is not a folder", tilde(&dir)));
+    }
+    match layover_hacks::pictures::scan(&dir).len() {
+        0 => Check::info(
+            "pictures",
+            format!("no JPEG, PNG or WebP in {}: the picture hacks sit out", tilde(&dir)),
+        ),
+        n => Check::ok("pictures", format!("{n} in {}", tilde(&dir))),
+    }
 }
 
 fn daemon() -> Vec<Check> {

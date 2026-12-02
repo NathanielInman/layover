@@ -332,6 +332,7 @@ mod tests {
         particles: None,
         lines: None,
         mesh: None,
+        pictures: None,
         source: "fn hack(p: vec2<f32>, t: f32) -> vec3<f32> { let on = step(1.6, p.x) * step(p.x, 2.0) * step(0.4, p.y) * step(p.y, 0.6); return vec3<f32>(on * 0.9); }",
     };
 
@@ -348,6 +349,7 @@ mod tests {
         particles: None,
         lines: None,
         mesh: None,
+        pictures: None,
         source: r#"
 fn hack(p: vec2<f32>, t: f32) -> vec3<f32> {
     let dot = 0.1;
@@ -390,6 +392,7 @@ fn hack(p: vec2<f32>, t: f32) -> vec3<f32> {
         particles: None,
         lines: None,
         mesh: None,
+        pictures: None,
         source: "fn hack(p: vec2<f32>, t: f32) -> vec3<f32> { return vec3<f32>(0.8 + 0.2 * sin(t * 3.0 + p.x * 40.0)); }",
     };
 
@@ -411,6 +414,7 @@ fn hack(p: vec2<f32>, t: f32) -> vec3<f32> {
         particles: None,
         lines: None,
         mesh: None,
+        pictures: None,
         source: r#"
 fn step_state(uv: vec2<f32>, p: vec2<f32>, _t: f32) -> vec4<f32> {
     if (g.frame < 0.5) {
@@ -443,6 +447,7 @@ fn hack(p: vec2<f32>, _t: f32) -> vec3<f32> {
         particles: None,
         lines: None,
         mesh: None,
+        pictures: None,
         source: r#"
 fn step_state(uv: vec2<f32>, p: vec2<f32>, t: f32) -> vec4<f32> {
     let prev = state_faded(uv).rgb;
@@ -476,6 +481,7 @@ fn hack(p: vec2<f32>, _t: f32) -> vec3<f32> {
         particles: Some(crate::Particles { count: 256 }),
         lines: None,
         mesh: None,
+        pictures: None,
         source: r#"
 fn step_particle(idx: u32, _t: f32) {
     if (g.frame < 0.5) {
@@ -512,6 +518,7 @@ fn hack(p: vec2<f32>, _t: f32) -> vec3<f32> {
         particles: Some(crate::Particles { count: 256 }),
         lines: None,
         mesh: None,
+        pictures: None,
         source: r#"
 fn step_particle(idx: u32, t: f32) {
     let fi = f32(idx);
@@ -545,6 +552,7 @@ fn hack(p: vec2<f32>, _t: f32) -> vec3<f32> {
         particles: None,
         lines: Some(crate::Lines { count: 1, blend: crate::LineBlend::Alpha }),
         mesh: None,
+        pictures: None,
         source: r#"
 fn hack(_p: vec2<f32>, _t: f32) -> vec3<f32> {
     return vec3<f32>(0.0);
@@ -572,6 +580,7 @@ fn shape(_idx: u32, _t: f32) -> Shape {
         particles: None,
         lines: Some(crate::Lines { count: 32, blend: crate::LineBlend::Max }),
         mesh: None,
+        pictures: None,
         source: r#"
 fn hack(_p: vec2<f32>, _t: f32) -> vec3<f32> {
     return vec3<f32>(0.0);
@@ -648,6 +657,7 @@ fn shape(idx: u32, t: f32) -> Shape {
         particles: None,
         lines: Some(crate::Lines { count: 40, blend: crate::LineBlend::Add }),
         mesh: None,
+        pictures: None,
         source: r#"
 fn hack(_p: vec2<f32>, _t: f32) -> vec3<f32> {
     return vec3<f32>(0.0);
@@ -678,6 +688,7 @@ fn shape(idx: u32, t: f32) -> Shape {
         particles: None,
         lines: Some(crate::Lines { count: 8, blend: crate::LineBlend::Alpha }),
         mesh: None,
+        pictures: None,
         source: r#"
 fn hack(_p: vec2<f32>, _t: f32) -> vec3<f32> {
     return vec3<f32>(0.0);
@@ -714,6 +725,7 @@ fn shape(idx: u32, t: f32) -> Shape {
         particles: None,
         lines: Some(crate::Lines { count: 8, blend: crate::LineBlend::Max }),
         mesh: None,
+        pictures: None,
         source: r#"
 fn step_state(uv: vec2<f32>, p: vec2<f32>, t: f32) -> vec4<f32> {
     let prev = state_faded(uv).rgb;
@@ -749,6 +761,7 @@ fn shape(idx: u32, t: f32) -> Shape {
         particles: None,
         lines: Some(crate::Lines { count: 0, blend: crate::LineBlend::Alpha }),
         mesh: None,
+        pictures: None,
         source: r#"
 fn hack(_p: vec2<f32>, _t: f32) -> vec3<f32> {
     return vec3<f32>(0.0);
@@ -809,6 +822,7 @@ fn shape(_idx: u32, _t: f32) -> Shape {
         particles: None,
         lines: None,
         mesh: Some(crate::Mesh { draws: STILL_MESH_DRAWS, cull: crate::MeshCull::Back }),
+        pictures: None,
         source: r#"
 fn hack(_p: vec2<f32>, _t: f32) -> vec3<f32> {
     return vec3<f32>(0.0);
@@ -844,6 +858,7 @@ fn mesh_instance(_draw: u32, _inst: u32, _t: f32) -> MeshInstance {
         particles: None,
         lines: None,
         mesh: Some(crate::Mesh { draws: MOVING_MESH_DRAWS, cull: crate::MeshCull::Back }),
+        pictures: None,
         source: r#"
 fn hack(_p: vec2<f32>, _t: f32) -> vec3<f32> {
     return vec3<f32>(0.0);
@@ -894,6 +909,7 @@ fn mesh_instance(draw: u32, inst: u32, t: f32) -> MeshInstance {
         particles: None,
         lines: None,
         mesh: Some(crate::Mesh { draws: DEPTH_OCCLUSION_DRAWS, cull: crate::MeshCull::Back }),
+        pictures: None,
         source: r#"
 fn hack(_p: vec2<f32>, _t: f32) -> vec3<f32> {
     return vec3<f32>(0.0);
@@ -933,6 +949,7 @@ fn mesh_instance(draw: u32, _inst: u32, _t: f32) -> MeshInstance {
         particles: None,
         lines: Some(crate::Lines { count: 6, blend: crate::LineBlend::Max }),
         mesh: Some(crate::Mesh { draws: COMPOSED_MESH_DRAWS, cull: crate::MeshCull::Back }),
+        pictures: None,
         source: r#"
 fn step_state(uv: vec2<f32>, p: vec2<f32>, t: f32) -> vec4<f32> {
     let prev = state_faded(uv).rgb;
@@ -979,6 +996,7 @@ fn shape(idx: u32, t: f32) -> Shape {
         particles: None,
         lines: None,
         mesh: Some(crate::Mesh { draws: OVERDRIVEN_MESH_DRAWS, cull: crate::MeshCull::None }),
+        pictures: None,
         source: r#"
 fn hack(_p: vec2<f32>, _t: f32) -> vec3<f32> {
     return vec3<f32>(0.0);
@@ -1006,6 +1024,7 @@ fn mesh_instance(_draw: u32, inst: u32, t: f32) -> MeshInstance {
         particles: None,
         lines: None,
         mesh: Some(crate::Mesh { draws: &[], cull: crate::MeshCull::Back }),
+        pictures: None,
         source: r#"
 fn hack(_p: vec2<f32>, _t: f32) -> vec3<f32> { return vec3<f32>(0.0); }
 fn mesh_camera(_t: f32) -> MeshCamera { return mesh_camera_ortho(vec3<f32>(0.0, 0.0, 2.0), vec3<f32>(0.0), 1.0, 0.1, 10.0); }
@@ -1028,6 +1047,7 @@ fn mesh_instance(_draw: u32, _inst: u32, _t: f32) -> MeshInstance { return mesh_
         particles: None,
         lines: None,
         mesh: Some(crate::Mesh { draws: ZERO_INSTANCES_MESH_DRAWS, cull: crate::MeshCull::Back }),
+        pictures: None,
         source: r#"
 fn hack(_p: vec2<f32>, _t: f32) -> vec3<f32> { return vec3<f32>(0.0); }
 fn mesh_camera(_t: f32) -> MeshCamera { return mesh_camera_ortho(vec3<f32>(0.0, 0.0, 2.0), vec3<f32>(0.0), 1.0, 0.1, 10.0); }
@@ -1050,12 +1070,133 @@ fn mesh_instance(_draw: u32, _inst: u32, _t: f32) -> MeshInstance { return mesh_
         particles: None,
         lines: None,
         mesh: Some(crate::Mesh { draws: BAD_CUSTOM_MESH_DRAWS, cull: crate::MeshCull::Back }),
+        pictures: None,
         source: r#"
 fn hack(_p: vec2<f32>, _t: f32) -> vec3<f32> { return vec3<f32>(0.0); }
 fn mesh_camera(_t: f32) -> MeshCamera { return mesh_camera_ortho(vec3<f32>(0.0, 0.0, 2.0), vec3<f32>(0.0), 1.0, 0.1, 10.0); }
 fn mesh_instance(_draw: u32, _inst: u32, _t: f32) -> MeshInstance { return mesh_instance_none(); }
 "#,
     };
+
+    const STILL_PICTURES: crate::Pictures =
+        crate::Pictures { slots: 2, hold_secs: 3600.0, fade_secs: 0.0, fill: false };
+
+    static STILL_PICTURE_HACK: Hack = Hack {
+        id: "still-picture",
+        name: "Still Picture",
+        about: "A test card shown whole and never moved, like a photo frame.",
+        text_heavy: false,
+        hue_turn: true,
+        board: false,
+        raymarch: false,
+        feedback: None,
+        particles: None,
+        lines: None,
+        mesh: None,
+        pictures: Some(STILL_PICTURES),
+        source: "fn hack(p: vec2<f32>, t: f32) -> vec3<f32> { let k = pic_newest(); let h = pic_contain(k); return pic(k, pic_uv(k, p, vec2<f32>(aspect() * 0.5, 0.5), h), h); }",
+    };
+
+    static DECAYING_PICTURE_HACK: Hack = Hack {
+        id: "decaying-picture",
+        name: "Decaying Picture",
+        about: "Tier S state seeded from a picture and smeared downward as it fades.",
+        text_heavy: false,
+        hue_turn: true,
+        board: false,
+        raymarch: false,
+        feedback: Some(crate::Feedback {
+            fade_secs: 4.0,
+            step_hz: 1.0,
+            max_steps: 1,
+            max_height: None,
+            wrap: false,
+        }),
+        particles: None,
+        lines: None,
+        mesh: None,
+        pictures: Some(crate::Pictures { slots: 2, hold_secs: 5.0, fade_secs: 0.0, fill: false }),
+        source: r#"
+fn step_state(uv: vec2<f32>, p: vec2<f32>, t: f32) -> vec4<f32> {
+    let k = pic_newest();
+    let fresh = pic_age(k, t) < 0.5;
+    let h = pic_cover(k);
+    let seed = pic(k, pic_uv(k, p, vec2<f32>(aspect() * 0.5, 0.5), h), h);
+    let smeared = state_faded(uv + vec2<f32>(0.0, -0.02)).rgb;
+    return vec4<f32>(select(smeared, seed, fresh), 1.0);
+}
+fn hack(p: vec2<f32>, _t: f32) -> vec3<f32> {
+    return state_sample(state_uv(p)).rgb;
+}
+"#,
+    };
+
+    static PICTURE_CARDS_HACK: Hack = Hack {
+        id: "picture-cards",
+        name: "Picture Cards",
+        about: "Picture quads as instanced shapes over a picture background, filling every slot.",
+        text_heavy: false,
+        hue_turn: true,
+        board: false,
+        raymarch: false,
+        feedback: None,
+        particles: None,
+        lines: Some(crate::Lines { count: 4, blend: crate::LineBlend::Alpha }),
+        mesh: None,
+        pictures: Some(crate::Pictures { slots: 4, hold_secs: 10.0, fade_secs: 1.0, fill: true }),
+        source: r#"
+fn hack(p: vec2<f32>, t: f32) -> vec3<f32> {
+    let k = pic_newest() - 3;
+    let h = 0.5;
+    let c = vec2<f32>(aspect() * 0.5 + 0.3 * sin(t), 0.5);
+    return pic(k, pic_uv(k, p, c, h), h) * 0.5;
+}
+fn shape(idx: u32, t: f32) -> Shape {
+    let c = vec2<f32>(0.4 + f32(idx) * 0.6 + 0.2 * sin(t), 0.5);
+    let r = 0.1 * pic_aspect(pic_newest() - i32(idx));
+    return shape_disc(c, r, vec4<f32>(0.4, 0.4, 0.4, 1.0), 0.0);
+}
+"#,
+    };
+
+    static BOARD_PICTURE_HACK: Hack = Hack {
+        id: "board-picture",
+        name: "Board Picture",
+        about: "Invalid: pictures and the board share a group.",
+        text_heavy: false,
+        hue_turn: true,
+        board: true,
+        raymarch: false,
+        feedback: None,
+        particles: None,
+        lines: None,
+        mesh: None,
+        pictures: Some(STILL_PICTURES),
+        source: "fn hack(p: vec2<f32>, t: f32) -> vec3<f32> { return vec3<f32>(0.0); }",
+    };
+
+    /// A picture left still is a photo frame: the dwell budget catches it.
+    #[test]
+    fn a_still_picture_fails_the_dwell_budget() {
+        let Some(gpu) = gpu() else { return };
+        let (care, budget) = shipped();
+        let report = run(&gpu, &STILL_PICTURE_HACK, &care, 60, [64, 18], G9_CANVAS).unwrap();
+        assert!(report.max_dwell_secs > budget.max_dwell_secs, "{}", report.summary());
+        assert!(report.average > 0.02, "the test card is lit: {}", report.summary());
+    }
+
+    #[test]
+    fn pictures_compose_with_feedback_lines_and_full_slots() {
+        let Some(gpu) = gpu() else { return };
+        let (care, budget) = shipped();
+        let r = run(&gpu, &DECAYING_PICTURE_HACK, &care, 30, [64, 18], G9_CANVAS).unwrap();
+        assert!(r.failures(&budget).is_empty(), "{}", r.summary());
+        assert!(r.average > 0.002, "{}", r.summary());
+        let r = run(&gpu, &PICTURE_CARDS_HACK, &care, 30, [64, 18], G9_CANVAS).unwrap();
+        assert!(r.average > 0.002, "{}", r.summary());
+        let mut renderer = Renderer::new(&gpu.device, &gpu.queue, care);
+        assert!(renderer.prepare(&BOARD_PICTURE_HACK).is_err());
+    }
 
     /// The test catches what it exists to catch.
     #[test]
