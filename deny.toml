@@ -1,5 +1,7 @@
 # cargo deny check: advisories, licenses, bans and sources for the crates
-# Tannoy actually builds (the two Linux targets it releases for).
+# Layover builds on Linux, the platform it claims in docs/assets/suite.toml
+# (x86-64, and the 64-bit Arm it should also build on). Layover is built from
+# source; nothing here is about published binaries.
 
 [graph]
 targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
@@ -11,7 +13,7 @@ yanked = "warn"
 ignore = []
 
 [licenses]
-# Everything here is compatible with shipping Tannoy under MIT.
+# Everything here is compatible with Layover under MIT.
 allow = [
   "MIT",
   "Apache-2.0",
