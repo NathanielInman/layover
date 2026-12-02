@@ -3,6 +3,7 @@
 pub mod board;
 pub mod gpu;
 pub mod mesh;
+pub mod polyhedra;
 pub mod renderer;
 pub mod text;
 pub mod thumbs;
@@ -712,6 +713,20 @@ pub const HACKS: &[Hack] = &[
         lines: None,
         mesh: Some(Mesh { draws: VALENCE_SPIN_DRAWS, cull: MeshCull::Back }),
         source: include_str!("hacks/valence-spin.wgsl"),
+    },
+    Hack {
+        id: "facet-bloom",
+        name: "Facet Bloom",
+        about: "The uniform polyhedra, Platonic, Archimedean, snub and stellated, tumbling across the dark and each growing out of the last (after Polyhedra by Zvi Har'El and Jamie Zawinski).",
+        text_heavy: false,
+        hue_turn: true,
+        board: false,
+        raymarch: false,
+        feedback: None,
+        particles: None,
+        lines: None,
+        mesh: Some(Mesh { draws: polyhedra::MESH_DRAWS, cull: MeshCull::None }),
+        source: include_str!("hacks/facet-bloom.wgsl"),
     },
     Hack {
         id: "departure-board",
