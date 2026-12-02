@@ -1038,11 +1038,24 @@ pub fn rotation(ids: &[String]) -> Result<Vec<&'static Hack>, String> {
 
 /// The order the saver runs under `[saver]`: `hacks` (every hack when
 /// empty) without `skip`, and each `often` hack a second time half a round
-/// after the first. Picture hacks join when `saver.images` is set. Unknown
-/// ids, or a rotation left empty, come back as errors for the config check.
+/// after the first. Picture hacks join when `saver.images` is set. Ids no
+/// hack has (a typo, or a hack a later release renamed) are passed over and
+/// named by [`unknown_ids`]; a rotation left empty is an error.
 /// Reads no files: see [`run_order_with`] for a folder that is out of reach.
 pub fn run_order(saver: &layover_core::config::Saver) -> Result<Vec<&'static Hack>, String> {
     run_order_with(saver, true)
+}
+
+/// Ids in `[saver]` that no hack has, worded for the log and the checks.
+pub fn unknown_ids(saver: &layover_core::config::Saver) -> Vec<String> {
+    [("hacks", &saver.hacks), ("skip", &saver.skip), ("often", &saver.often)]
+        .into_iter()
+        .flat_map(|(key, ids)| {
+            ids.iter().filter(|id| find(id).is_none()).map(move |id| {
+                format!("saver.{key}: no hack called `{id}` (`layover hacks` lists them)")
+            })
+        })
+        .collect()
 }
 
 /// [`run_order`] given whether the picture folder had pictures when it was
@@ -1052,12 +1065,8 @@ pub fn run_order_with(
     saver: &layover_core::config::Saver,
     pictures: bool,
 ) -> Result<Vec<&'static Hack>, String> {
-    let base = rotation(&saver.hacks)?;
-    for (key, ids) in [("skip", &saver.skip), ("often", &saver.often)] {
-        if let Some(id) = ids.iter().find(|id| find(id).is_none()) {
-            return Err(format!("{key}: no hack called `{id}` (`layover hacks` lists them)"));
-        }
-    }
+    let known: Vec<&'static Hack> = saver.hacks.iter().filter_map(|id| find(id)).collect();
+    let base = if known.is_empty() { HACKS.iter().collect() } else { known };
     let base: Vec<_> = base.into_iter().filter(|h| !saver.skip.iter().any(|s| s == h.id)).collect();
     if base.is_empty() {
         return Err("every hack is left out (saver.skip): keep at least one in the rotation".into());
@@ -1150,8 +1159,15 @@ mod tests {
     fn the_rotation_never_empties_and_names_unknown_ids() {
         let every: Vec<&str> = HACKS.iter().map(|h| h.id).collect();
         assert!(run_order(&saver(&every, &[])).unwrap_err().contains("keep at least one"));
-        assert!(run_order(&saver(&["nope"], &[])).unwrap_err().contains("nope"));
-        assert!(run_order(&saver(&[], &["nope"])).unwrap_err().contains("often"));
+        // A hack that was renamed must not cost the saver.
+        let all = run_order(&saver(&[], &[])).unwrap();
+        let odd = saver(&["nope"], &["gone"]);
+        assert_eq!(run_order(&odd).unwrap().len(), all.len());
+        let told = unknown_ids(&odd);
+        assert_eq!(told.len(), 2);
+        assert!(told[0].contains("skip") && told[0].contains("nope"), "{told:?}");
+        let only = layover_core::config::Saver { hacks: vec!["gone".into()], ..Default::default() };
+        assert_eq!(run_order(&only).unwrap().len(), all.len());
     }
 
     #[test]
