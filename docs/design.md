@@ -168,7 +168,14 @@ antialiasing and optional glow over `shape(idx, t)`), and `mesh: Some(...)`
 also gets `hacks/mesh.wgsl` (procedural indexed primitives in `mesh.rs`, a
 `Depth32Float` depth buffer, isotropic perspective/orthographic cameras and
 instanced Blinn-Phong + rim lighting over `mesh_camera(t)` and
-`mesh_instance(draw, inst, t)`).
+`mesh_instance(draw, inst, t)`). A hack with `text_heavy: true` is Tier T: it
+gets the Departure Board's dot font (`FONT`, with punctuation the board never
+shows and an original set of signal marks for rain from `RAIN_FIRST`) and
+`hacks/text.wgsl` (`txt_char` over Layover's own lines in
+`layover-hacks/src/text.rs`, `txt_dots` for round dots that fade to a soft
+tone once they are smaller than a pixel or two, and `txt_rain_glyph`). A
+text hack draws those lines or strings it makes up, never text from the
+desk: no titles, windows, lamps or files.
 
 Each frame:
 

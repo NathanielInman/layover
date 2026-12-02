@@ -130,6 +130,7 @@ const FEEDBACK: &str = include_str!("hacks/feedback.wgsl");
 const PARTICLES: &str = include_str!("hacks/particles.wgsl");
 const LINES: &str = include_str!("hacks/lines.wgsl");
 const MESH: &str = include_str!("hacks/mesh.wgsl");
+const TEXT: &str = include_str!("hacks/text.wgsl");
 
 /// Every shader a hack is built with besides its own: a change here changes
 /// how every hack looks, so cached thumbnails key on it.
@@ -141,11 +142,13 @@ pub fn shared_source_key() -> String {
         PARTICLES,
         LINES,
         MESH,
+        TEXT,
         include_str!("limiter.wgsl"),
         include_str!("care.wgsl"),
     ]
     .concat()
         + &crate::board::font_wgsl()
+        + &crate::text::text_wgsl()
 }
 
 /// The board binding, for hacks with `board: true`.
@@ -1109,11 +1112,16 @@ impl Renderer {
         };
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let board = if hack.board {
-            format!(
-                "{}\n{}",
-                BOARD_BINDING.replace("CELLS", &crate::board::CELLS.to_string()),
-                crate::board::font_wgsl()
-            )
+            BOARD_BINDING.replace("CELLS", &crate::board::CELLS.to_string())
+        } else {
+            String::new()
+        };
+        let font =
+            if hack.board || hack.text_heavy { crate::board::font_wgsl() } else { String::new() };
+        // Text-heavy hacks get the text library: Layover's own lines, never
+        // the board's cells unless they also ask for the board.
+        let text = if hack.text_heavy {
+            format!("{}\n{TEXT}", crate::text::text_wgsl())
         } else {
             String::new()
         };
@@ -1132,7 +1140,7 @@ impl Renderer {
         let line_main = if hack.lines.is_some() { LINE_MAIN } else { "" };
         let mesh_main = if hack.mesh.is_some() { MESH_MAIN } else { "" };
         let source = format!(
-            "{PRELUDE}\n{raymarch}\n{board}\n{feedback}\n{particles}\n{lines}\n{mesh}\n{}\n{step_main}\n{HACK_MAIN}\n{line_main}\n{mesh_main}",
+            "{PRELUDE}\n{raymarch}\n{board}\n{font}\n{text}\n{feedback}\n{particles}\n{lines}\n{mesh}\n{}\n{step_main}\n{HACK_MAIN}\n{line_main}\n{mesh_main}",
             hack.source
         );
         let module = self.device.create_shader_module(wgpu::ShaderModuleDescriptor {

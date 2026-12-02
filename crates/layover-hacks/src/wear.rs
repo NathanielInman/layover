@@ -335,6 +335,49 @@ mod tests {
         source: "fn hack(p: vec2<f32>, t: f32) -> vec3<f32> { let on = step(1.6, p.x) * step(p.x, 2.0) * step(0.4, p.y) * step(p.y, 0.6); return vec3<f32>(on * 0.9); }",
     };
 
+    /// Tier T: the library's first line in the dot font, left where it is.
+    static STILL_TEXT_HACK: Hack = Hack {
+        id: "still-text",
+        name: "Still Text",
+        about: "A line of text that never moves, like a terminal left open.",
+        text_heavy: true,
+        hue_turn: false,
+        board: false,
+        raymarch: false,
+        feedback: None,
+        particles: None,
+        lines: None,
+        mesh: None,
+        source: r#"
+fn hack(p: vec2<f32>, t: f32) -> vec3<f32> {
+    let dot = 0.1;
+    let q = vec2<f32>(p.x - 0.1, 0.85 - p.y) / dot;
+    let k = u32(max(floor(q.x / 6.0), 0.0));
+    let gl = txt_char(TEXT_CRAWL_FIRST, k);
+    let on = txt_dots(gl, vec2<f32>(q.x - f32(k) * 6.0, q.y), 0.45, 1.0 / (g.target_size.y * dot));
+    return vec3<f32>(on * 0.8 + 0.0 * f32(txt_rain_glyph(0.5)));
+}
+"#,
+    };
+
+    /// The same line scrolling past: it passes.
+    static SCROLLING_TEXT_HACK: Hack = Hack {
+        id: "scrolling-text",
+        name: "Scrolling Text",
+        about: "A line of text sliding across the screen.",
+        source: r#"
+fn hack(p: vec2<f32>, t: f32) -> vec3<f32> {
+    let dot = 0.1;
+    let q = vec2<f32>(fract((p.x + t * 0.21) / 5.0) * 5.0 - 0.3, 0.85 - p.y) / dot;
+    let k = u32(max(floor(q.x / 6.0), 0.0));
+    let gl = txt_char(TEXT_CRAWL_FIRST, k);
+    let on = txt_dots(gl, vec2<f32>(q.x - f32(k) * 6.0, q.y), 0.45, 1.0 / (g.target_size.y * dot));
+    return vec3<f32>(on * 0.8);
+}
+"#,
+        ..STILL_TEXT_HACK
+    };
+
     static WHITE_HACK: Hack = Hack {
         id: "white",
         name: "White",
@@ -1022,6 +1065,18 @@ fn mesh_instance(_draw: u32, _inst: u32, _t: f32) -> MeshInstance { return mesh_
         let report = run(&gpu, &STILL_HACK, &care, 60, [64, 18], G9_CANVAS).unwrap();
         assert!(report.max_dwell_secs > budget.max_dwell_secs, "{}", report.summary());
         assert!(!report.failures(&budget).is_empty());
+    }
+
+    #[test]
+    fn text_hacks_get_the_font_and_still_text_fails_the_dwell_budget() {
+        let Some(gpu) = gpu() else { return };
+        let (care, budget) = shipped();
+        let still = run(&gpu, &STILL_TEXT_HACK, &care, 60, [64, 18], G9_CANVAS).unwrap();
+        assert!(still.average > 0.002, "the text lights something: {}", still.summary());
+        assert!(still.max_dwell_secs > budget.max_dwell_secs, "{}", still.summary());
+        let moving = run(&gpu, &SCROLLING_TEXT_HACK, &care, 120, [64, 18], G9_CANVAS).unwrap();
+        assert!(moving.failures(&budget).is_empty(), "{}", moving.summary());
+        assert!(moving.average > 0.002, "{}", moving.summary());
     }
 
     #[test]

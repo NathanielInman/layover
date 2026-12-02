@@ -4,6 +4,7 @@ pub mod board;
 pub mod gpu;
 pub mod mesh;
 pub mod renderer;
+pub mod text;
 pub mod thumbs;
 pub mod wear;
 
@@ -87,7 +88,8 @@ pub struct Hack {
     pub name: &'static str,
     /// One line for `layover hacks`.
     pub about: &'static str,
-    /// Text-heavy hacks hand off after `care.text_rotate`.
+    /// Text-heavy hacks hand off after `care.text_rotate` and get Tier T:
+    /// the board's dot font and Layover's own lines (`hacks/text.wgsl`).
     pub text_heavy: bool,
     /// Whether the care pass turns its hue. A hack whose colors carry
     /// meaning turns its own neutral colors instead.
