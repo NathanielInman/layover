@@ -1159,6 +1159,43 @@ fn shape(idx: u32, t: f32) -> Shape {
 "#,
     };
 
+    static PICTURE_MESH_DRAWS: &[crate::MeshDraw] =
+        &[crate::MeshDraw { mesh: crate::MeshSource::Cube, instances: 4 }];
+
+    static PICTURE_MESH_HACK: Hack = Hack {
+        id: "picture-mesh",
+        name: "Picture Mesh",
+        about: "Tumbling cubes, each wearing its own picture through mesh_surface.",
+        text_heavy: false,
+        hue_turn: true,
+        board: false,
+        raymarch: false,
+        feedback: None,
+        particles: None,
+        lines: None,
+        mesh: Some(crate::Mesh { draws: PICTURE_MESH_DRAWS, cull: crate::MeshCull::Back }),
+        pictures: Some(crate::Pictures { slots: 4, hold_secs: 8.0, fade_secs: 0.0, fill: true }),
+        source: r#"
+fn hack(_p: vec2<f32>, _t: f32) -> vec3<f32> {
+    return vec3<f32>(0.0);
+}
+fn mesh_camera(t: f32) -> MeshCamera {
+    return mesh_camera_persp(vec3<f32>(0.0, 0.0, 3.2), vec3<f32>(0.0), 0.95, 0.1, 30.0);
+}
+fn mesh_instance(draw: u32, inst: u32, t: f32) -> MeshInstance {
+    let ph = f32(inst) * 1.7 + g.seed * TAU;
+    let pos = vec3<f32>(aspect() * 0.6 * sin(t * 0.4 + ph), 0.5 * cos(t * 0.53 + ph), 0.0);
+    let rot = vec3<f32>(t * 0.7 + ph, t * 0.9, t * 0.5);
+    // The instance's picture rides in its color for mesh_surface to read.
+    return mesh_instance_trs(pos, rot, vec3<f32>(0.4), vec3<f32>(f32(inst), 0.0, 0.0));
+}
+fn mesh_surface(in: MeshVsOut, cam: MeshCamera, front_facing: bool) -> vec4<f32> {
+    let k = pic_newest() - i32(in.color_rough.x + 0.5);
+    return vec4<f32>(pic(k, in.uv, 0.4), 1.0);
+}
+"#,
+    };
+
     static BOARD_PICTURE_HACK: Hack = Hack {
         id: "board-picture",
         name: "Board Picture",
@@ -1197,13 +1234,16 @@ fn shape(idx: u32, t: f32) -> Shape {
     }
 
     #[test]
-    fn pictures_compose_with_feedback_lines_and_full_slots() {
+    fn pictures_compose_with_feedback_lines_meshes_and_full_slots() {
         let Some(gpu) = gpu() else { return };
         let (care, budget) = shipped();
         let r = run(&gpu, &DECAYING_PICTURE_HACK, &care, 30, [64, 18], G9_CANVAS).unwrap();
         assert!(r.failures(&budget).is_empty(), "{}", r.summary());
         assert!(r.average > 0.002, "{}", r.summary());
         let r = run(&gpu, &PICTURE_CARDS_HACK, &care, 30, [64, 18], G9_CANVAS).unwrap();
+        assert!(r.average > 0.002, "{}", r.summary());
+        let r = run(&gpu, &PICTURE_MESH_HACK, &care, 30, [64, 18], G9_CANVAS).unwrap();
+        assert!(r.failures(&budget).is_empty(), "{}", r.summary());
         assert!(r.average > 0.002, "{}", r.summary());
         let mut renderer = Renderer::new(&gpu.device, &gpu.queue, care);
         assert!(renderer.prepare(&BOARD_PICTURE_HACK).is_err());

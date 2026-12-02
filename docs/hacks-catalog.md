@@ -132,8 +132,8 @@ the rest.
 
 A picture hack sets `pictures: Some(Pictures { slots, hold_secs, fade_secs,
 fill })` and gets the `pic_*` helpers in `hacks/pictures.wgsl` in every
-function of its module (`hack`, `step_state` for a Tier S hack, `shape` and
-`mesh_instance`). `hacks/guards-lantern.wgsl` is the reference; copy it.
+function of its module (`hack`, `step_state` for a Tier S hack, `shape`,
+`mesh_instance` and `mesh_surface`). `hacks/guards-lantern.wgsl` is the reference; copy it.
 
 - **Where pictures come from.** `crates/layover-hacks/src/pictures.rs`
   searches the folder and its subfolders for JPEG, PNG and WebP, shuffles
@@ -172,9 +172,9 @@ What each family of image hacks needs from it:
 | Spotlight (Guard's Lantern), Zoom, Distort, Ripples, Twang, Rotzoomer, Bumps, Esper, AnalogTV, BlitSpin, Tessellimage | 2 | one picture warped or lit in the fragment, crossfading to the next |
 | Decayscreen, Slip | 2 | Tier S: `step_state` seeds from `pic()` and lets the state decay and smear |
 | GLSlideshow | 2 | pan and zoom one picture, crossfade on `fade_secs` |
-| FlipScreen3D, Jigsaw | 2 | ray-cast or tile the picture in `hack()`; pieces sample `pic()` at their own `uv` |
+| FlipScreen3D, Jigsaw | 2 | Tier M quads or pieces whose `mesh_surface` samples `pic()` at `in.uv` (or ray-cast in `hack()`) |
 | Photopile | 6 to 8, `fill: false` | each print a rotated rectangle of `pic_contain` size, newest on top, dropped in by `pic_age` |
-| Carousel | 8 to 12, `fill: true` | a ring of cards ray-cast in `hack()`, each its own picture |
+| Carousel | 8 to 12, `fill: true` | a ring of Tier M cards, each its own picture: `mesh_instance` puts the picture's offset from `pic_newest()` in the instance color and `mesh_surface` reads it back |
 
 Rule one for pictures: a picture is a still image, so every picture hack
 keeps it moving (drift, zoom, a moving light, a turning card), keeps most of
