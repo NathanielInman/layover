@@ -727,6 +727,20 @@ pub const HACKS: &[Hack] = &[
         mesh: None,
         source: include_str!("hacks/departure-board.wgsl"),
     },
+    Hack {
+        id: "cipher-rain",
+        name: "Cipher Rain",
+        about: "Strands of signal marks raining down columns at five depths as the camera drifts between them (after GLMatrix and XMatrix by Jamie Zawinski).",
+        text_heavy: true,
+        hue_turn: true,
+        board: false,
+        raymarch: false,
+        feedback: None,
+        particles: None,
+        lines: None,
+        mesh: None,
+        source: include_str!("hacks/cipher-rain.wgsl"),
+    },
 ];
 
 pub fn find(id: &str) -> Option<&'static Hack> {
@@ -898,7 +912,8 @@ mod tests {
         let all = rotation(&[]).unwrap();
         assert_eq!(turns(&all, &care, 0.0), 1);
         assert_eq!(turns(&all, &care, 601.0), 2);
-        let cycle: f32 = (all.len() - 1) as f32 * 600.0 + 180.0;
+        let text = all.iter().filter(|h| h.text_heavy).count();
+        let cycle: f32 = (all.len() - text) as f32 * 600.0 + text as f32 * 180.0;
         assert_eq!(turns(&all, &care, cycle + 1.0), all.len() + 1);
     }
 
@@ -922,7 +937,8 @@ mod tests {
     fn hacks_take_turns_and_fade_through_black() {
         let care = layover_core::config::Care::default();
         let all = rotation(&[]).unwrap();
-        let before_board = all.iter().take_while(|h| !h.text_heavy).count() as f32;
+        let first_text = all.iter().position(|h| h.text_heavy).unwrap();
+        let before_board = first_text as f32;
         assert_eq!(showing(&all, &care, 0.0).1, 0.0, "a run fades in");
         let (h, fade) = showing(&all, &care, 60.0);
         assert_eq!((h.id, fade), (all[0].id, 1.0));
@@ -930,13 +946,13 @@ mod tests {
         assert!(showing(&all, &care, 599.5).1 < 1.0, "fading out before the hand-off");
         assert_eq!(
             showing(&all, &care, before_board * 600.0 + 60.0).0.id,
-            "departure-board",
-            "the text-heavy board after the non-text hacks"
+            all[first_text].id,
+            "the first text-heavy hack after the non-text hacks"
         );
         assert_eq!(
             showing(&all, &care, before_board * 600.0 + 180.0 + 60.0).0.id,
-            all[0].id,
-            "and round again after the board's 3m (care.text_rotate)"
+            all[(first_text + 1) % all.len()].id,
+            "and the next one after its 3m (care.text_rotate)"
         );
     }
 
