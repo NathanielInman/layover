@@ -6,9 +6,10 @@ use crate::anim::{Motion, Spring};
 use crate::linux::load_config;
 use crate::stage::Stage;
 use bar_anchor::Anchor;
+use bar_anchor::outside::Outside;
 use gtk::prelude::*;
 use gtk::{gdk, glib};
-use gtk4_layer_shell::{Edge as LsEdge, KeyboardMode, Layer, LayerShell};
+use gtk4_layer_shell::{Edge as LsEdge, Layer, LayerShell};
 use layover_core::board::{BoardEvent, Snapshot};
 use layover_core::config::Config;
 use layover_core::lamp::MOON;
@@ -138,6 +139,9 @@ fn send_with(tx: &async_channel::Sender<Msg>, req: Request) {
 
 pub struct Drawer {
     pub(crate) window: gtk::ApplicationWindow,
+    /// Closes the drawer on an outside press, which still lands. Only a
+    /// layer surface has one.
+    outside: Option<Rc<Outside>>,
     pub(crate) tx: async_channel::Sender<Msg>,
     stage: Stage,
     spring: Spring,
@@ -192,7 +196,6 @@ impl Drawer {
                 window.set_anchor(e, true);
             }
             window.set_exclusive_zone(0);
-            window.set_keyboard_mode(KeyboardMode::Exclusive);
         }
 
         let lamp = label(MOON, &["lamp", "armed"]);
@@ -249,8 +252,10 @@ impl Drawer {
         let stage = Stage::new(&spring, cfg.drawer.width, cfg.drawer.max_height, cfg.drawer.gap);
         window.set_child(Some(&stage));
 
+        let outside = layer.then(|| Outside::new(&window, "layover"));
         let d = Rc::new(Drawer {
             window,
+            outside,
             tx,
             stage,
             spring,
@@ -292,8 +297,23 @@ impl Drawer {
                 d.hide();
             }
         });
-        let s = self.spring.clone();
-        self.stage.connect_placed(move |(x, y)| s.set_origin(x, y));
+        if let Some(outside) = &self.outside {
+            let w = Rc::downgrade(self);
+            outside.connect(move || {
+                if let Some(d) = w.upgrade() {
+                    d.hide();
+                }
+            });
+        }
+        let w = Rc::downgrade(self);
+        self.stage.connect_placed(move |(x, y)| {
+            if let Some(d) = w.upgrade() {
+                d.spring.set_origin(x, y);
+                if let Some(o) = &d.outside {
+                    o.placed(d.stage.rect());
+                }
+            }
+        });
         for (tab, b) in &self.tabs {
             let w = Rc::downgrade(self);
             let tab = *tab;
@@ -325,14 +345,14 @@ impl Drawer {
             Msg::Event(BoardEvent::Toggle { anchor }) => {
                 if self.visible.get() && !self.menu.get() {
                     self.hide();
-                } else {
+                } else if !(self.swallow_toggle() && !self.menu.get()) {
                     self.show(anchor);
                 }
             }
             Msg::Event(BoardEvent::Menu { anchor }) => {
                 if self.visible.get() && self.menu.get() {
                     self.hide();
-                } else {
+                } else if !(self.swallow_toggle() && self.menu.get()) {
                     self.show_menu(anchor);
                 }
             }
@@ -483,6 +503,9 @@ impl Drawer {
     }
 
     fn open(self: &Rc<Self>, anchor: Option<Anchor>) {
+        if let Some(o) = &self.outside {
+            o.opened();
+        }
         if let Some(name) = anchor.as_ref().and_then(|a| a.monitor.clone())
             && let Some(m) = find_monitor(&name)
         {
@@ -500,9 +523,18 @@ impl Drawer {
         }
     }
 
+    /// Whether a toggle is the rest of the click on the bar icon that closed
+    /// the drawer (or the quick menu: `menu` still says which).
+    fn swallow_toggle(&self) -> bool {
+        self.outside.as_ref().is_some_and(|o| o.swallow_toggle())
+    }
+
     fn hide(self: &Rc<Self>) {
         if !self.visible.replace(false) {
             return;
+        }
+        if let Some(o) = &self.outside {
+            o.closing();
         }
         crate::linux::tell_visible(false);
         let w = Rc::downgrade(self);

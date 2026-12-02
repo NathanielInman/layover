@@ -374,7 +374,7 @@ defaults.
 | `layover-core` | Config, durations, holds, the line's lamp readings, the state machine and its history, the lamp, the drawer's snapshot, the socket protocol, the waybar reader and the wear cache. No Wayland, no GPU, no UI. |
 | `layover-hacks` | The renderer, the hacks, the Departure Board's font and cells, the rotation schedule and the wear test. |
 | `layover` | The daemon, the saver, the CLI and the waybar module. |
-| `layover-board` | The drawer: GTK4 on `gtk4-layer-shell`, overlay layer, namespace `layover`, keyboard exclusive while open. |
+| `layover-board` | The drawer: GTK4 on `gtk4-layer-shell`, overlay layer, namespace `layover`, holds the keyboard while open (`bar_anchor::outside`). |
 
 ### Socket protocol
 
@@ -417,11 +417,20 @@ saver now (`n`), Audition hacks (`a`), Open the drawer (`o`) and Release
 `layover toggle` asks the compositor where the click was while the cursor
 is still on the moon and sends the anchor; the drawer covers the monitor
 with a transparent overlay surface, places the panel next to the bar at the
-click (`bar_anchor::place`) and springs it open from there. A click outside
-the panel or Escape closes it. Under sway and niri the anchor comes from
-waybar's config, as in Tannoy; elsewhere, or with `--center`, it opens
-centered. With `theme.from = "waybar"` it takes the bar's font and colors,
-then `~/.config/layover/style.css` on top.
+click (`bar_anchor::place`) and springs it open from there. Under sway
+and niri the anchor comes from waybar's config, as in Tannoy; elsewhere, or
+with `--center`, it opens centered. With `theme.from = "waybar"` it takes
+the bar's font and colors, then `~/.config/layover/style.css` on top.
+
+Escape closes the drawer. So does a click anywhere outside the panel, on any
+monitor, and it still lands where it was aimed (`bar_anchor::outside`). The
+surface takes the pointer on the panel only; while the drawer is open Hyprland
+binds the mouse buttons to a non-consuming event, which reports presses
+elsewhere, and closing gives up the keyboard and the pointer before the close
+animation. A press on the moon closes the drawer, and the toggle the bar then
+sends for that press is dropped unless it asks for the other of the drawer and
+the quick menu. Without Hyprland's Lua config (0.55) the surface takes the
+pointer everywhere: a click on its own monitor closes it and is spent.
 
 Three tabs:
 
