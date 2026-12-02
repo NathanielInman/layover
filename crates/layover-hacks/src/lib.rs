@@ -841,6 +841,21 @@ pub const HACKS: &[Hack] = &[
         source: include_str!("hacks/hive-wire.wgsl"),
     },
     Hack {
+        id: "guards-lantern",
+        name: "Guard's Lantern",
+        about: "A guard's lantern searches a dark platform, and a picture from your folder shows only where its light falls (after Spotlight by Rick Schultz).",
+        text_heavy: false,
+        hue_turn: true,
+        board: false,
+        raymarch: false,
+        feedback: None,
+        particles: None,
+        lines: None,
+        mesh: None,
+        pictures: Some(Pictures { slots: 2, hold_secs: 45.0, fade_secs: 4.0, fill: false }),
+        source: include_str!("hacks/guards-lantern.wgsl"),
+    },
+    Hack {
         id: "departure-board",
         name: "Departure Board",
         about: "Split-flap rows from the other tools on the desk: states and counts, never titles.",
@@ -1171,6 +1186,34 @@ mod tests {
                 assert!(l.count > 0, "{} has zero line instances", h.id);
             }
         }
+    }
+
+    #[test]
+    fn picture_hacks_sit_out_without_a_picture_folder() {
+        let pictured: Vec<_> = HACKS.iter().filter(|h| h.pictures.is_some()).collect();
+        assert!(!pictured.is_empty(), "the reference picture hack is registered");
+        let order = run_order(&saver(&[], &[])).unwrap();
+        assert!(order.iter().all(|h| h.pictures.is_none()), "no folder, no picture hacks");
+        let only: Vec<String> = pictured.iter().map(|h| h.id.to_string()).collect();
+        let lone = layover_core::config::Saver { hacks: only.clone(), ..Default::default() };
+        assert!(run_order(&lone).unwrap_err().contains("saver.images"));
+
+        let dir = std::env::temp_dir().join(format!("layover-rotation-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        image::RgbaImage::from_pixel(4, 4, image::Rgba([90, 90, 90, 255]))
+            .save(dir.join("one.png"))
+            .unwrap();
+        let with = layover_core::config::Saver {
+            images: dir.to_string_lossy().into(),
+            ..Default::default()
+        };
+        let order = run_order(&with).unwrap();
+        for h in &pictured {
+            assert!(order.iter().any(|o| o.id == h.id), "{} joins with pictures", h.id);
+        }
+        let lone = layover_core::config::Saver { hacks: only, ..with };
+        assert_eq!(run_order(&lone).unwrap().len(), pictured.len());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

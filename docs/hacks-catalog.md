@@ -22,12 +22,13 @@ Tier L (`lines: Some(...)`), which renders instanced SDF line and shape
 quads directly into the offscreen canvas before the care pass and limiter, or
 Tier M (`mesh: Some(...)`), which renders depth-buffered instanced 3D triangle
 meshes (`Depth32Float`) over the hack background before lines, the care pass
-and the limiter.
+and the limiter, or Tier I (`pictures: Some(...)`), which hands the hack
+pictures from the user's picture folder on a mipmapped texture array.
 The care pass and the limiter run after it. That covers anything a pixel can
 work out from time and position alone (fields, waves, fractals, tunnels,
 raymarched 3D), continuous state fields, compute particle systems, curves
-or geometric line art, and depth-buffered 3D scenes. The Departure Board shows
-a glyph atlas works too.
+or geometric line art, depth-buffered 3D scenes and pictures from a folder.
+The Departure Board shows a glyph atlas works too.
 
 Most of xscreensaver is not like that. Its hacks draw onto a canvas that
 keeps what was drawn, move thousands of particles, or render meshes. Each tier
@@ -42,7 +43,7 @@ below names what the renderer would gain to cover it.
 | L | lines and shapes: instanced quads with SDF edges | works today |
 | M | meshes: vertex buffers and a depth buffer | works today |
 | T | text: the glyph atlas the Departure Board already has | works today |
-| I | an image source: a picture folder | engine task |
+| I | an image source: a picture folder | works today |
 | X | not ported (reason given) | |
 
 ## Rule one, applied to the catalog
@@ -121,9 +122,65 @@ Carousel, Esper, Bumps, AnalogTV.
 
 xscreensaver feeds these a grab of the desktop (`ext-image-copy-capture` or
 `wlr-screencopy` on Wayland), which would show open windows to anyone walking
-past. Layover never grabs the desktop: Tier I hacks read only from a
-user-configured picture folder (disabled and skipped from rotation when
-unconfigured or empty), and still run through the care pass and wear test.
+past. Layover never grabs the desktop: Tier I hacks read only from the
+picture folder `[saver] images` names, sit out of the rotation when it is
+unset or has no pictures, and still run through the care pass and the wear
+test. Guard's Lantern (after Spotlight) is the first, and the template for
+the rest.
+
+### Picture hacks (Tier I)
+
+A picture hack sets `pictures: Some(Pictures { slots, hold_secs, fade_secs,
+fill })` and gets the `pic_*` helpers in `hacks/pictures.wgsl` in every
+function of its module (`hack`, `step_state` for a Tier S hack, `shape` and
+`mesh_instance`). `hacks/guards-lantern.wgsl` is the reference; copy it.
+
+- **Where pictures come from.** `crates/layover-hacks/src/pictures.rs`
+  searches the folder and its subfolders for JPEG, PNG and WebP, shuffles
+  them per run, and decodes one ahead on a thread: turned upright from EXIF,
+  transparency on black, stretched to a square layer (2048 texels for up to
+  2 slots, 1024 up to 8, 512 above, never more than the canvas needs) with
+  a mip chain, the real aspect kept beside it. The wear test, the drawer's
+  thumbnails and a picture hack asked for by name without a folder get six
+  generated test cards instead: made-up daylight and dusk landscapes, two of
+  them portrait or square, bright enough to measure honestly and the same
+  every time.
+- **How they arrive.** Pictures come one at a time, numbered from 0 at the
+  start of the hack's turn. Picture `k` sits in slot `k % slots` until
+  picture `k + slots` takes it, so the last `slots` pictures are always on
+  the GPU. The next arrives `hold_secs` after the last (later if a big file
+  is still decoding, never sooner); `fill: true` fills every slot back to
+  back first. `pic_newest()` is the latest, `pic_has(k)` says whether `k` is
+  on the GPU, `pic_age(k, t)` how long ago it arrived, and `pic_crossfade(t)`
+  eases 0 to 1 over `fade_secs` after each arrival.
+- **Fitting one.** `pic_uv(k, p, center, height)` turns a canvas point into
+  picture coordinates (0..1 across and up) for picture `k` drawn `height`
+  canvas heights tall around `center`; its width follows its aspect.
+  `pic_cover(k)` is the height that fills the canvas, `pic_contain(k)` the
+  height that fits it whole. Rotate, warp or ray-cast `p` first for tilted
+  prints, ripples or 3D cards.
+- **Sampling.** `pic(k, uv, height)` is the filtered color, black outside the
+  picture or when `k` isn't there. `height` picks the mip level so a small
+  picture doesn't shimmer, and the border is antialiased. It never takes
+  derivatives, so it works inside branches and loops and in vertex shaders.
+  `pic_inside(k, uv, soft)` is a soft frame for vignettes and print borders.
+
+What each family of image hacks needs from it:
+
+| hacks | slots | uses |
+|-------|-------|------|
+| Spotlight (Guard's Lantern), Zoom, Distort, Ripples, Twang, Rotzoomer, Bumps, Esper, AnalogTV, BlitSpin, Tessellimage | 2 | one picture warped or lit in the fragment, crossfading to the next |
+| Decayscreen, Slip | 2 | Tier S: `step_state` seeds from `pic()` and lets the state decay and smear |
+| GLSlideshow | 2 | pan and zoom one picture, crossfade on `fade_secs` |
+| FlipScreen3D, Jigsaw | 2 | ray-cast or tile the picture in `hack()`; pieces sample `pic()` at their own `uv` |
+| Photopile | 6 to 8, `fill: false` | each print a rotated rectangle of `pic_contain` size, newest on top, dropped in by `pic_age` |
+| Carousel | 8 to 12, `fill: true` | a ring of cards ray-cast in `hack()`, each its own picture |
+
+Rule one for pictures: a picture is a still image, so every picture hack
+keeps it moving (drift, zoom, a moving light, a turning card), keeps most of
+the frame dark, and hands off before a photo can sit. The care pass turns
+their hue like any other hack. A picture hack cannot also use the board or
+Tier P particles (they share bind groups).
 
 ### Not ported (X)
 

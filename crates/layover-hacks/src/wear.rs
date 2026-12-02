@@ -1186,6 +1186,17 @@ fn shape(idx: u32, t: f32) -> Shape {
     }
 
     #[test]
+    fn picture_wear_is_deterministic_from_the_test_cards() {
+        let Some(gpu) = gpu() else { return };
+        let (care, _) = shipped();
+        let hack = crate::find("guards-lantern").unwrap();
+        let a = run(&gpu, hack, &care, 100, [64, 18], G9_CANVAS).unwrap();
+        let b = run(&gpu, hack, &care, 100, [64, 18], G9_CANVAS).unwrap();
+        assert_eq!(a.heat, b.heat);
+        assert!(a.average > 0.002, "{}", a.summary());
+    }
+
+    #[test]
     fn pictures_compose_with_feedback_lines_and_full_slots() {
         let Some(gpu) = gpu() else { return };
         let (care, budget) = shipped();

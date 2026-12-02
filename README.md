@@ -5,7 +5,7 @@
 <h1 align="center">Layover</h1>
 
 <p align="center">
-  <img src="docs/assets/hero.svg" width="100%" alt="A floating waybar of frosted pills over a desktop with a terminal, where layover wear lists every hack passing rule one: Night Mail, Frost Aurora, Signal Lamps, Starfield, Menger Vault, Quasi Lattice, Ripple Tank, Moire Loom, Julia Filigree, Prism Barrel, Helix Tunnel, Pulsar Ridge, Truchet Weave, Voronoi Glass, Apollonian Lace, Marble Vein, Flux Grid, Lava Drift, Klein Fold, Reagent Bloom, Fault Strata, Ember Plume, Spore Cloud, Crystal Reef, Flame Veil, Star Shell, Tidal Spiral, Silk Flurry, Fluid Beads, Silver Shoal, Wisp Swarm, Ribbon Trace, Cycloid Rose, Hyper Cell, Phase Knot, Conduit Run, Valence Spin, Facet Bloom, Far Meridian, Hive Wire, the Departure Board, Cipher Rain, Dispatch Crawl, Word Drift and Turntable with their average level, longest lit dwell and hottest area. Layover&#x27;s lamp in the bar is a dim moon. A click on it springs the drawer out: the Now tab says Armed with the idle line drawn to scale, the saver at 15m and the lock and screens off at 1h, nothing holding it, holds of 30m to 4h, and the hacks up next with Start saver now and Skip; the Hacks tab is a gallery of pictures of each hack with its family, passes, a star and a switch for the rotation, under a search box, filter chips, Measure and Audition; the History tab shows today as a strip and what the line did and why. A click outside closes it. The desk goes quiet, the clock jumps from 14:28 to 14:43, and the saver fades in over the whole screen, bar included: a dim mail train with lit windows crosses dark hills while the moon climbs across a field of drifting stars and signal lamps scroll past. It hands off through black to Signal Lamps, soft red, green, amber and frost lamps drifting out of focus. The mouse moves and the saver is gone at once. In the terminal layover hold 1h turns the lamp amber with 1h beside it, its tooltip says held by you for 1h more, and layover release turns it dim again.">
+  <img src="docs/assets/hero.svg" width="100%" alt="A floating waybar of frosted pills over a desktop with a terminal, where layover wear lists every hack passing rule one: Night Mail, Frost Aurora, Signal Lamps, Starfield, Menger Vault, Quasi Lattice, Ripple Tank, Moire Loom, Julia Filigree, Prism Barrel, Helix Tunnel, Pulsar Ridge, Truchet Weave, Voronoi Glass, Apollonian Lace, Marble Vein, Flux Grid, Lava Drift, Klein Fold, Reagent Bloom, Fault Strata, Ember Plume, Spore Cloud, Crystal Reef, Flame Veil, Star Shell, Tidal Spiral, Silk Flurry, Fluid Beads, Silver Shoal, Wisp Swarm, Ribbon Trace, Cycloid Rose, Hyper Cell, Phase Knot, Conduit Run, Valence Spin, Facet Bloom, Far Meridian, Hive Wire, Guard&#x27;s Lantern, the Departure Board, Cipher Rain, Dispatch Crawl, Word Drift and Turntable with their average level, longest lit dwell and hottest area. Layover&#x27;s lamp in the bar is a dim moon. A click on it springs the drawer out: the Now tab says Armed with the idle line drawn to scale, the saver at 15m and the lock and screens off at 1h, nothing holding it, holds of 30m to 4h, and the hacks up next with Start saver now and Skip; the Hacks tab is a gallery of pictures of each hack with its family, passes, a star and a switch for the rotation, under a search box, filter chips, Measure and Audition; the History tab shows today as a strip and what the line did and why. A click outside closes it. The desk goes quiet, the clock jumps from 14:28 to 14:43, and the saver fades in over the whole screen, bar included: a dim mail train with lit windows crosses dark hills while the moon climbs across a field of drifting stars and signal lamps scroll past. It hands off through black to Signal Lamps, soft red, green, amber and frost lamps drifting out of focus. The mouse moves and the saver is gone at once. In the terminal layover hold 1h turns the lamp amber with 1h beside it, its tooltip says held by you for 1h more, and layover release turns it dim again.">
 </p>
 
 <p align="center">
@@ -253,6 +253,7 @@ layover thumbs [--force]       draw the drawer's thumbnails (the drawer runs it 
 | `facet-bloom` | The uniform polyhedra, Platonic, Archimedean, snub and stellated, tumbling across the dark and each growing out of the last (after Polyhedra by Zvi Har'El and Jamie Zawinski). |
 | `far-meridian` | Procedural worlds turning through day and night as they drift across the dark: seas and cities, rust deserts, ice, ringed giants and lava (after GLPlanet by David Konerding). |
 | `hive-wire` | Glowing wires crawl cell to cell across a slowly turning honeycomb, branching out from a few sparks and fading behind their own front (after Hextrail by Jamie Zawinski). |
+| `guards-lantern` | A guard's lantern searches a dark platform, and a picture from your folder shows only where its light falls (after Spotlight by Rick Schultz). Needs `[saver] images`. |
 | `departure-board` | Split-flap rows from the other tools on the desk. Text-heavy, so it drifts, flaps and hands off after 3 minutes. |
 | `cipher-rain` | Strands of signal marks raining down columns at five depths as the camera drifts between them (after GLMatrix and XMatrix by Jamie Zawinski). Text-heavy, so it hands off after 3 minutes. |
 | `dispatch-crawl` | A dispatch from the night line crawling up a plane tipped back toward the stars and fading into the distance (after Starwars by Jamie Zawinski and Claudio Matsuoka). Text-heavy, so it hands off after 3 minutes. |
@@ -262,6 +263,18 @@ layover thumbs [--force]       draw the drawer's thumbnails (the drawer runs it 
 A hack is one WGSL function, `hack(p, t) -> color`, in
 `crates/layover-hacks/src/hacks/`. The care pass applies rule one after it,
 and the wear test decides whether it ships.
+
+Picture hacks like Guard's Lantern draw from a folder of your own pictures
+and nothing else: Layover never captures the desktop, which would show your
+open windows to anyone walking past. Point `images` at one, and its
+subfolders are searched too:
+
+```toml
+[saver]
+images = "~/Pictures/layover"
+```
+
+Without it they sit out of the rotation.
 
 ## Config
 
