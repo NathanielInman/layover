@@ -18,6 +18,8 @@ mod drawer;
 #[cfg(target_os = "linux")]
 mod hacks;
 #[cfg(target_os = "linux")]
+mod job;
+#[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
 mod rail;

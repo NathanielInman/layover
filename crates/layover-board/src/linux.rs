@@ -7,8 +7,12 @@ use gtk::{gdk, gio, glib};
 use layover_core::board::BoardEvent;
 use layover_core::config::Config;
 use layover_core::paths;
+use layover_core::protocol::{Reply, Request};
 use std::cell::RefCell;
 use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock, mpsc};
 use std::time::Duration;
 
 const DEFAULT_CSS: &str = include_str!("style.css");
@@ -70,29 +74,55 @@ fn watch(path: std::path::PathBuf, on_change: impl Fn() + 'static) {
     }
 }
 
-/// The subscription's socket, for telling the daemon when the drawer
-/// opens and closes.
-static BOARD: std::sync::Mutex<Option<std::os::unix::net::UnixStream>> =
-    std::sync::Mutex::new(None);
+/// How long the daemon gets to take or answer a line.
+const ANSWER: Duration = Duration::from_secs(6);
+/// What the drawer says while there is no daemon.
+pub const NOT_RUNNING: &str = "Layover's daemon isn't running.";
+
+/// Where the drawer tells the daemon it opened or closed, while connected.
+static VISIBLE: Mutex<Option<mpsc::Sender<bool>>> = Mutex::new(None);
+/// Whether the drawer is open, for a daemon that connects later.
+static OPEN: AtomicBool = AtomicBool::new(false);
 
 /// Tells the daemon the drawer opened or closed, so it reads the holds
-/// only while someone looks.
+/// only while someone looks. Only hands it to the writer's thread.
 pub fn tell_visible(open: bool) {
-    if let Ok(mut b) = BOARD.lock()
-        && let Some(s) = b.as_mut()
+    OPEN.store(open, Ordering::SeqCst);
+    if let Ok(v) = VISIBLE.lock()
+        && let Some(tx) = v.as_ref()
     {
-        let _ = writeln!(s, "{{\"visible\":{open}}}");
+        let _ = tx.send(open);
     }
 }
 
-/// Keeps a subscription to the daemon open, reconnecting forever.
+/// Writes `{"visible":..}` lines on a connection's own thread.
+fn write_visible(mut s: UnixStream) {
+    let (tx, rx) = mpsc::channel();
+    if let Ok(mut v) = VISIBLE.lock() {
+        *v = Some(tx);
+    }
+    std::thread::spawn(move || {
+        if OPEN.load(Ordering::SeqCst) && writeln!(s, "{{\"visible\":true}}").is_err() {
+            return;
+        }
+        while let Ok(open) = rx.recv() {
+            if writeln!(s, "{{\"visible\":{open}}}").is_err() {
+                return;
+            }
+        }
+    });
+}
+
+/// Keeps a subscription to the daemon open, reconnecting forever, and says
+/// when it ends.
 fn connection(tx: async_channel::Sender<Msg>) {
     loop {
-        if let Ok(mut s) = std::os::unix::net::UnixStream::connect(paths::socket())
+        if let Ok(mut s) = UnixStream::connect(paths::socket())
+            && s.set_write_timeout(Some(ANSWER)).is_ok()
             && writeln!(s, "{{\"cmd\":\"board\"}}").is_ok()
         {
-            if let (Ok(mut b), Ok(w)) = (BOARD.lock(), s.try_clone()) {
-                *b = Some(w);
+            if let Ok(w) = s.try_clone() {
+                write_visible(w);
             }
             for line in BufReader::new(s).lines() {
                 let Ok(line) = line else { break };
@@ -105,9 +135,62 @@ fn connection(tx: async_channel::Sender<Msg>) {
                     Err(e) => eprintln!("layover-board: not an event: {e}"),
                 }
             }
+            if let Ok(mut v) = VISIBLE.lock() {
+                *v = None;
+            }
+            if tx.send_blocking(Msg::Disconnected).is_err() {
+                return;
+            }
         }
         std::thread::sleep(Duration::from_millis(800));
     }
+}
+
+/// One request and its answer: the daemon's own words when it refuses.
+fn ask(req: &Request) -> Result<(), String> {
+    let mut s = UnixStream::connect(paths::socket()).map_err(|_| NOT_RUNNING.to_string())?;
+    let mut talk = || -> std::io::Result<String> {
+        s.set_read_timeout(Some(ANSWER))?;
+        s.set_write_timeout(Some(ANSWER))?;
+        writeln!(s, "{}", serde_json::to_string(req)?)?;
+        let mut line = String::new();
+        BufReader::new(&s).read_line(&mut line)?;
+        Ok(line)
+    };
+    let line = talk().map_err(|e| match e.kind() {
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => {
+            "Layover's daemon isn't answering.".to_string()
+        }
+        _ => format!("Couldn't reach Layover's daemon: {e}"),
+    })?;
+    if line.is_empty() {
+        return Err("Layover's daemon closed without an answer.".into());
+    }
+    match serde_json::from_str::<Reply>(&line) {
+        Ok(Reply::Lamp(_) | Reply::Version { .. }) => Ok(()),
+        Ok(Reply::Error { error }) => Err(error),
+        Err(e) => Err(format!("The daemon's answer isn't a reply: {e}")),
+    }
+}
+
+type Asked = (Request, async_channel::Sender<Result<(), String>>);
+
+/// Queues one request on the requests thread, which sends them in order,
+/// and returns where its answer comes.
+pub fn request(req: Request) -> async_channel::Receiver<Result<(), String>> {
+    static QUEUE: OnceLock<mpsc::Sender<Asked>> = OnceLock::new();
+    let queue = QUEUE.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<Asked>();
+        std::thread::spawn(move || {
+            for (req, answer) in rx {
+                let _ = answer.send_blocking(ask(&req));
+            }
+        });
+        tx
+    });
+    let (tx, rx) = async_channel::bounded(1);
+    let _ = queue.send((req, tx));
+    rx
 }
 
 pub fn main() -> glib::ExitCode {
