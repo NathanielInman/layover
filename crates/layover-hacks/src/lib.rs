@@ -10,7 +10,7 @@ pub mod text;
 pub mod thumbs;
 pub mod wear;
 
-pub use mesh::{MeshData, MeshSource, MeshVertex};
+pub use mesh::{GearSpec, MeshData, MeshSource, MeshVertex};
 
 /// Configuration for a Tier S stateful hack (ping-pong `rgba16f` feedback).
 #[derive(Clone, Copy, Debug)]

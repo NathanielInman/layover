@@ -73,7 +73,34 @@ pub enum MeshSource {
     Icosahedron,
     HexPrism,
     Gear,
+    /// An involute spur gear or ring gear in module units (see [`GearSpec`]).
+    Involute(GearSpec),
     Custom(fn() -> MeshData),
+}
+
+/// An involute spur gear (20 degree pressure angle) in module units: the
+/// pitch radius is `teeth / 2`, so two gears built here mesh when their
+/// centers sit `(teeth_a + teeth_b) / 2` apart, scaled alike. The gear lies in
+/// the XY plane facing +Z with tooth 0 centered on +X. An internal (ring)
+/// gear carries its teeth inside a plain rim, tooth 0 also on +X; a pinion
+/// of `p` teeth rolls inside it at `(teeth - p) / 2` from its center.
+#[derive(Clone, Copy, Debug)]
+pub struct GearSpec {
+    /// Tooth count, at least 8.
+    pub teeth: u32,
+    /// Face width along Z, in modules.
+    pub width: f32,
+    /// Spokes between a raised hub and the rim; 0 for a solid web.
+    pub spokes: u32,
+    /// Teeth on the inside of a ring, for planetary sets.
+    pub internal: bool,
+}
+
+impl GearSpec {
+    /// Radius of the bore (and so of an axle through it), in modules.
+    pub fn bore(self) -> f32 {
+        (self.teeth as f32 * 0.09).max(0.7)
+    }
 }
 
 impl MeshSource {
@@ -89,6 +116,7 @@ impl MeshSource {
             MeshSource::Icosahedron => icosahedron(),
             MeshSource::HexPrism => hex_prism(),
             MeshSource::Gear => gear(12),
+            MeshSource::Involute(spec) => involute_gear(spec),
             MeshSource::Custom(f) => f(),
         }
     }
@@ -563,6 +591,162 @@ fn gear(teeth: u32) -> MeshData {
     m
 }
 
+/// Points around one external involute gear, counterclockwise from tooth 0's
+/// trailing root, in module units.
+fn involute_profile(teeth: u32) -> Vec<[f32; 2]> {
+    const FLANK: usize = 4;
+    let n = teeth as f32;
+    let alpha = 20f32.to_radians();
+    let inv = |a: f32| a.tan() - a;
+    let rp = n * 0.5;
+    let rb = rp * alpha.cos();
+    let ra = rp + 1.0;
+    let rf = (rp - 1.25).max(0.5);
+    let pitch = TAU / n;
+    // A little backlash: each tooth is 48% of the pitch at the pitch circle.
+    let psi_b = pitch * 0.24 + inv(alpha);
+    let psi = |r: f32| if r <= rb { psi_b } else { psi_b - inv((rb / r).acos()) };
+    let r0 = rf.max(rb);
+    let flank: Vec<f32> = (0..=FLANK).map(|i| r0 + (ra - r0) * (i as f32 / FLANK as f32)).collect();
+    let polar = |r: f32, a: f32| [r * a.cos(), r * a.sin()];
+    let mut pts = Vec::with_capacity(teeth as usize * (2 * FLANK + 5));
+    for k in 0..teeth {
+        let c = k as f32 * pitch;
+        // The middle of the root gap before this tooth.
+        pts.push(polar(rf, c - pitch * 0.5));
+        if rf < rb {
+            pts.push(polar(rf, c - psi_b));
+        }
+        for &r in &flank {
+            pts.push(polar(r, c - psi(r)));
+        }
+        for &r in flank.iter().rev() {
+            pts.push(polar(r, c + psi(r)));
+        }
+        if rf < rb {
+            pts.push(polar(rf, c + psi_b));
+        }
+    }
+    pts
+}
+
+fn circle_at(pts: &[[f32; 2]], r: f32) -> Vec<[f32; 2]> {
+    pts.iter()
+        .map(|p| {
+            let a = p[1].atan2(p[0]);
+            [r * a.cos(), r * a.sin()]
+        })
+        .collect()
+}
+
+fn push_tri(m: &mut MeshData, p: [[f32; 3]; 3], normal: [f32; 3], uv: [[f32; 2]; 3]) {
+    let (e1, e2) = (sub3(p[1], p[0]), sub3(p[2], p[0]));
+    let n = cross3(e1, e2);
+    // Skip slivers: points on one line, or two points as good as one, come
+    // out of rounding facing either way.
+    let shortest = dot3(e1, e1).min(dot3(e2, e2)).min(dot3(sub3(p[2], p[1]), sub3(p[2], p[1])));
+    if shortest < 1e-8 || dot3(n, n) <= 1e-8 * dot3(e1, e1) * dot3(e2, e2) {
+        return;
+    }
+    let base = m.vertices.len() as u32;
+    for (pos, uv) in p.into_iter().zip(uv) {
+        m.vertices.push(MeshVertex { pos, normal, uv });
+    }
+    m.indices.extend_from_slice(&[base, base + 1, base + 2]);
+}
+
+fn push_flat_quad(m: &mut MeshData, p: [[f32; 3]; 4], normal: [f32; 3]) {
+    let uv = [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]];
+    push_tri(m, [p[0], p[1], p[2]], normal, [uv[0], uv[1], uv[2]]);
+    push_tri(m, [p[0], p[2], p[3]], normal, [uv[0], uv[2], uv[3]]);
+}
+
+/// A closed band between two counterclockwise outlines with matching points,
+/// `z0..z1` deep: faces front and back, walls out and in.
+fn push_band(m: &mut MeshData, outer: &[[f32; 2]], inner: &[[f32; 2]], z0: f32, z1: f32) {
+    let n = outer.len();
+    for k in 0..n {
+        let k1 = (k + 1) % n;
+        let (o0, o1, i0, i1) = (outer[k], outer[k1], inner[k], inner[k1]);
+        let at = |p: [f32; 2], z: f32| [p[0], p[1], z];
+        push_flat_quad(m, [at(i0, z1), at(o0, z1), at(o1, z1), at(i1, z1)], [0.0, 0.0, 1.0]);
+        push_flat_quad(m, [at(i0, z0), at(i1, z0), at(o1, z0), at(o0, z0)], [0.0, 0.0, -1.0]);
+        let e = [o1[0] - o0[0], o1[1] - o0[1]];
+        if e[0] * e[0] + e[1] * e[1] > 1e-12 {
+            let out = norm3([e[1], -e[0], 0.0]);
+            push_flat_quad(m, [at(o0, z1), at(o0, z0), at(o1, z0), at(o1, z1)], out);
+        }
+        let e = [i1[0] - i0[0], i1[1] - i0[1]];
+        if e[0] * e[0] + e[1] * e[1] > 1e-12 {
+            let inward = norm3([-e[1], e[0], 0.0]);
+            push_flat_quad(m, [at(i0, z1), at(i1, z1), at(i1, z0), at(i0, z0)], inward);
+        }
+    }
+}
+
+/// A box `size` across, centered `center` in a frame turned `angle` about Z.
+fn push_box_z(m: &mut MeshData, angle: f32, center: [f32; 3], size: [f32; 3]) {
+    let (s, c) = angle.sin_cos();
+    let turn = |v: [f32; 3]| [c * v[0] - s * v[1], s * v[0] + c * v[1], v[2]];
+    let unit = cube();
+    let base = m.vertices.len() as u32;
+    for v in unit.vertices {
+        let p = [
+            v.pos[0] * size[0] + center[0],
+            v.pos[1] * size[1] + center[1],
+            v.pos[2] * size[2] + center[2],
+        ];
+        m.vertices.push(MeshVertex { pos: turn(p), normal: turn(v.normal), uv: v.uv });
+    }
+    m.indices.extend(unit.indices.iter().map(|i| i + base));
+}
+
+/// Builds a [`GearSpec`]: a toothed rim, and either a solid web down to the
+/// bore or a raised hub joined to the rim by spokes.
+pub fn involute_gear(spec: GearSpec) -> MeshData {
+    let mut m = MeshData::default();
+    let teeth = spec.teeth.max(8);
+    let rp = teeth as f32 * 0.5;
+    let hz = spec.width.max(0.1) * 0.5;
+    let profile = involute_profile(teeth);
+    if spec.internal {
+        // Mirrored about the pitch circle, the teeth point inward.
+        let inner: Vec<[f32; 2]> = profile
+            .iter()
+            .map(|p| {
+                let r = (p[0] * p[0] + p[1] * p[1]).sqrt();
+                let k = (2.0 * rp - r) / r;
+                [p[0] * k, p[1] * k]
+            })
+            .collect();
+        let outer = circle_at(&inner, rp + 3.5);
+        push_band(&mut m, &outer, &inner, -hz, hz);
+        return m;
+    }
+    let bore = GearSpec { teeth, ..spec }.bore();
+    let rim_in = rp - 1.25 - (rp * 0.12).max(1.0);
+    let hub = bore + (rp * 0.1).max(1.0);
+    if spec.spokes == 0 || rim_in - hub < 2.0 {
+        let inner = circle_at(&profile, bore);
+        push_band(&mut m, &profile, &inner, -hz, hz);
+        return m;
+    }
+    let inner = circle_at(&profile, rim_in);
+    push_band(&mut m, &profile, &inner, -hz, hz);
+    let ring: Vec<[f32; 2]> =
+        (0..32).map(|i| (i as f32 / 32.0 * TAU).sin_cos()).map(|(s, c)| [c, s]).collect();
+    let hub_out: Vec<[f32; 2]> = ring.iter().map(|p| [p[0] * hub, p[1] * hub]).collect();
+    let hub_in: Vec<[f32; 2]> = ring.iter().map(|p| [p[0] * bore, p[1] * bore]).collect();
+    push_band(&mut m, &hub_out, &hub_in, -hz * 1.3, hz * 1.3);
+    let (r0, r1) = (hub - 0.3, rim_in + 0.3);
+    let spoke_w = (rp * 0.09).max(0.8);
+    for k in 0..spec.spokes {
+        let a = (k as f32 + 0.5) / spec.spokes as f32 * TAU;
+        push_box_z(&mut m, a, [0.5 * (r0 + r1), 0.0, 0.0], [r1 - r0, spoke_w, hz * 1.2]);
+    }
+    m
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -622,6 +806,42 @@ mod tests {
                 signed_vol += dot3(va.pos, cross3(vb.pos, vc.pos)) / 6.0;
             }
             assert!(signed_vol > 0.0, "{src:?} non-positive signed enclosed volume {signed_vol}");
+        }
+    }
+
+    #[test]
+    fn involute_gears_are_valid_outward_closed_and_sized_by_module() {
+        let specs = [
+            GearSpec { teeth: 8, width: 3.0, spokes: 0, internal: false },
+            GearSpec { teeth: 12, width: 4.0, spokes: 0, internal: false },
+            GearSpec { teeth: 36, width: 4.0, spokes: 5, internal: false },
+            GearSpec { teeth: 54, width: 4.0, spokes: 0, internal: true },
+        ];
+        for spec in specs {
+            let m = MeshSource::Involute(spec).build();
+            m.validate().unwrap_or_else(|e| panic!("{spec:?} invalid: {e}"));
+            let rp = spec.teeth as f32 * 0.5;
+            let mut signed_vol = 0.0f32;
+            for &[i0, i1, i2] in m.indices.as_chunks::<3>().0 {
+                let (a, b, c) =
+                    (m.vertices[i0 as usize], m.vertices[i1 as usize], m.vertices[i2 as usize]);
+                let fn_raw = cross3(sub3(b.pos, a.pos), sub3(c.pos, a.pos));
+                let (e1, e2) = (sub3(b.pos, a.pos), sub3(c.pos, a.pos));
+                let sliver = 1e-8 * dot3(e1, e1) * dot3(e2, e2);
+                assert!(dot3(fn_raw, fn_raw) > sliver, "{spec:?} degenerate triangle");
+                assert!(dot3(fn_raw, a.normal) > 0.0, "{spec:?} inward winding at {:?}", a.pos);
+                signed_vol += dot3(a.pos, cross3(b.pos, c.pos)) / 6.0;
+            }
+            assert!(signed_vol > 0.0, "{spec:?} non-positive volume {signed_vol}");
+            let radii =
+                m.vertices.iter().map(|v| (v.pos[0] * v.pos[0] + v.pos[1] * v.pos[1]).sqrt());
+            let (lo, hi) = radii.fold((f32::MAX, 0.0f32), |(lo, hi), r| (lo.min(r), hi.max(r)));
+            if spec.internal {
+                assert!((lo - (rp - 1.0)).abs() < 1e-3, "{spec:?} tooth tips at {lo}");
+            } else {
+                assert!((hi - (rp + 1.0)).abs() < 1e-3, "{spec:?} tooth tips at {hi}");
+                assert!((lo - spec.bore()).abs() < 1e-2, "{spec:?} bore at {lo}");
+            }
         }
     }
 }

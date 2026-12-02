@@ -165,7 +165,8 @@ state textures), `lines: Some(...)` also gets `hacks/lines.wgsl`
 (instanced SDF quads for segments, discs, rings/arcs, rounded boxes and
 triangles with `Alpha`, `Add` or `Max` blending, energy-conserving subpixel
 antialiasing and optional glow over `shape(idx, t)`), and `mesh: Some(...)`
-also gets `hacks/mesh.wgsl` (procedural indexed primitives in `mesh.rs`, a
+also gets `hacks/mesh.wgsl` (procedural indexed primitives and involute
+spur and ring gears (`MeshSource::Involute`) in `mesh.rs`, a
 `Depth32Float` depth buffer, isotropic perspective/orthographic cameras and
 instanced Blinn-Phong + rim lighting over `mesh_camera(t)` and
 `mesh_instance(draw, inst, t)`; a hack that defines
