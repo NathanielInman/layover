@@ -98,10 +98,13 @@ The suite targets Linux, Windows and macOS. `platforms` in
 what a port still owes; CI and the pre-push hook hold it to `platforms`.
 
 - Turn the hook on once per clone: `git config core.hooksPath .githooks`.
-  Before a push it runs clippy for every platform listed (needs
-  `rustup target add x86_64-pc-windows-gnu aarch64-apple-darwin` and, for
-  crates with C code, `mingw-w64-gcc`). A failure there is a broken build on
-  that platform: fix it, don't push past it with `--no-verify`.
+  Before a push it checks formatting and runs clippy for every platform listed
+  besides Linux (needs `rustup target add x86_64-pc-windows-gnu
+  aarch64-apple-darwin` and, for crates with C code, `mingw-w64-gcc`), and says
+  what it checked. A listed platform whose target is missing fails the push. A
+  failure there is a broken build on that platform: fix it, don't push past it
+  with `--no-verify`.
+- CI fails when `platforms` lists one that no job in `ci.yml` runs on.
 - Code for one platform goes behind `#[cfg(...)]`, helpers included: a
   function only Linux calls is dead code on Windows, and `-D warnings` fails
   the build there.
