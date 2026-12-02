@@ -741,6 +741,20 @@ pub const HACKS: &[Hack] = &[
         mesh: None,
         source: include_str!("hacks/cipher-rain.wgsl"),
     },
+    Hack {
+        id: "dispatch-crawl",
+        name: "Dispatch Crawl",
+        about: "A dispatch from the night line crawling up a plane tipped back toward the stars and fading into the distance (after Starwars by Jamie Zawinski and Claudio Matsuoka).",
+        text_heavy: true,
+        hue_turn: true,
+        board: false,
+        raymarch: false,
+        feedback: None,
+        particles: None,
+        lines: None,
+        mesh: None,
+        source: include_str!("hacks/dispatch-crawl.wgsl"),
+    },
 ];
 
 pub fn find(id: &str) -> Option<&'static Hack> {
