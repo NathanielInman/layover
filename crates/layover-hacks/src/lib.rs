@@ -671,6 +671,26 @@ pub const HACKS: &[Hack] = &[
         source: include_str!("hacks/phase-knot.wgsl"),
     },
     Hack {
+        id: "conduit-run",
+        name: "Conduit Run",
+        about: "Glossy pipes laying themselves through a 3D lattice on ball joints and rounded elbows, then draining away for the next run (after Pipes by Marcelo F. Vianna).",
+        text_heavy: false,
+        hue_turn: true,
+        board: false,
+        raymarch: false,
+        feedback: None,
+        particles: None,
+        lines: None,
+        mesh: Some(Mesh {
+            draws: &[
+                MeshDraw { mesh: MeshSource::Cylinder, instances: 512 },
+                MeshDraw { mesh: MeshSource::Sphere, instances: 512 },
+            ],
+            cull: MeshCull::Back,
+        }),
+        source: include_str!("hacks/conduit-run.wgsl"),
+    },
+    Hack {
         id: "departure-board",
         name: "Departure Board",
         about: "Split-flap rows from the other tools on the desk: states and counts, never titles.",
