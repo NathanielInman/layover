@@ -38,8 +38,14 @@ impl Gpu {
             ..Default::default()
         }))
         .context("no Vulkan adapter (is a Vulkan driver installed?)")?;
+        // The largest texture this GPU draws: a canvas across several big
+        // outputs is wider than the 8192 a device gets by default.
+        let mut limits = wgpu::Limits::default();
+        limits.max_texture_dimension_2d =
+            limits.max_texture_dimension_2d.max(adapter.limits().max_texture_dimension_2d);
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("layover"),
+            required_limits: limits,
             ..Default::default()
         }))
         .context("the GPU refused a device")?;

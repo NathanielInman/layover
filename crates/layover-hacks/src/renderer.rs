@@ -353,6 +353,13 @@ fn picture_edge(slots: u32, off: [u32; 2], max_dim: u32) -> u32 {
     off[0].max(off[1]).next_power_of_two().clamp(256, cap).min(max_dim.max(1))
 }
 
+/// `size` shrunk to fit a GPU whose textures go up to `max`, same shape.
+fn fit_texture(size: [u32; 2], max: u32) -> [u32; 2] {
+    let max = max.max(1) as f64;
+    let k = (max / size[0].max(1) as f64).min(max / size[1].max(1) as f64).min(1.0);
+    size.map(|s| ((s as f64 * k).round() as u32).max(1))
+}
+
 pub struct Renderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -831,9 +838,10 @@ impl Renderer {
     }
 
     /// Set the canvas (logical pixels, the bounding box of every output) and
-    /// the size the hack pass draws at.
+    /// the size the hack pass draws at. A size past what the GPU can draw is
+    /// shrunk to fit in the same shape.
     pub fn resize(&mut self, canvas: [f32; 2], offscreen: [u32; 2]) {
-        let offscreen = [offscreen[0].max(1), offscreen[1].max(1)];
+        let offscreen = fit_texture(offscreen, self.device.limits().max_texture_dimension_2d);
         if self.canvas == canvas && self.offscreen.as_ref().is_some_and(|o| o.size == offscreen) {
             return;
         }
@@ -1516,7 +1524,7 @@ impl Renderer {
                     let w = ((h as f32) * (self.canvas[0] / self.canvas[1].max(1.0)))
                         .round()
                         .max(1.0) as u32;
-                    [w, h]
+                    fit_texture([w, h], self.device.limits().max_texture_dimension_2d)
                 }
                 _ => off_size,
             };
@@ -2009,7 +2017,16 @@ fn upload_picture(queue: &wgpu::Queue, tex: &wgpu::Texture, slot: u32, pic: &Pic
 
 #[cfg(test)]
 mod tests {
-    use super::picture_edge;
+    use super::{fit_texture, picture_edge};
+
+    #[test]
+    fn a_canvas_past_the_gpu_limit_shrinks_in_the_same_shape() {
+        assert_eq!(fit_texture([9120, 2160], 8192), [8192, 1940]);
+        assert_eq!(fit_texture([2160, 9120], 8192), [1940, 8192]);
+        assert_eq!(fit_texture([2560, 720], 8192), [2560, 720]);
+        assert_eq!(fit_texture([0, 0], 8192), [1, 1]);
+        assert_eq!(fit_texture([100_000, 4], 8192), [8192, 1]);
+    }
 
     #[test]
     fn picture_layers_follow_the_canvas_and_shrink_for_many_slots() {
