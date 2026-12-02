@@ -43,7 +43,7 @@ FONT = "JetBrains Mono, DejaVu Sans Mono, Menlo, Consolas, monospace"
 # The README's alt text says the same.
 ALT = (
     "A floating waybar of frosted pills over a desktop with a terminal, where layover wear lists every hack "
-    "passing rule one: Night Mail, Frost Aurora, Signal Lamps, Starfield, Menger Vault, Quasi Lattice, Ripple Tank, Moire Loom, Julia Filigree, Prism Barrel, Helix Tunnel, Pulsar Ridge, Truchet Weave, Voronoi Glass, Apollonian Lace, Marble Vein, Flux Grid, Lava Drift, Klein Fold, Reagent Bloom, Fault Strata, Ember Plume, Spore Cloud, Crystal Reef, Flame Veil, Star Shell, Tidal Spiral, Silk Flurry, Fluid Beads, Silver Shoal, Wisp Swarm, Ribbon Trace, Cycloid Rose, Hyper Cell, Phase Knot, Conduit Run and the Departure Board with their average level, longest "
+    "passing rule one: Night Mail, Frost Aurora, Signal Lamps, Starfield, Menger Vault, Quasi Lattice, Ripple Tank, Moire Loom, Julia Filigree, Prism Barrel, Helix Tunnel, Pulsar Ridge, Truchet Weave, Voronoi Glass, Apollonian Lace, Marble Vein, Flux Grid, Lava Drift, Klein Fold, Reagent Bloom, Fault Strata, Ember Plume, Spore Cloud, Crystal Reef, Flame Veil, Star Shell, Tidal Spiral, Silk Flurry, Fluid Beads, Silver Shoal, Wisp Swarm, Ribbon Trace, Cycloid Rose, Hyper Cell, Phase Knot, Conduit Run, Valence Spin and the Departure Board with their average level, longest "
     "lit dwell and hottest area. Layover's lamp in the bar is a dim moon. A click on it springs the drawer out: "
     "the Now tab says Armed with the idle line drawn to scale, the saver at 15m and the lock and screens off at 1h, "
     "nothing holding it, holds of 30m to 4h, and the hacks up next with Start saver now and Skip; the Hacks tab is a "
@@ -124,6 +124,7 @@ HACK_ROWS = [
     ("Hyper Cell", "Four-dimensional regular polytopes rotating and turning inside out across the dark (after Hypercube by Joe Keane and Jamie Zawinski, and Polytopes by Carsten Steger).", "1.0%", "2s", "3.1%"),
     ("Phase Knot", "Phase-drifting Lissajous loops, beaded harmonic worms, 3D knots and twisted phase ribbons across the dark (after Lissie by Alexander Jolk and Lisa by Caleb Cullen).", "0.6%", "2s", "2.1%"),
     ("Conduit Run", "Glossy pipes laying themselves through a 3D lattice on ball joints and rounded elbows, then draining away for the next run (after Pipes by Marcelo F. Vianna).", "1.5%", "11s", "3.8%"),
+    ("Valence Spin", "Ball-and-stick molecules tumbling across the dark, from benzene and caffeine to a buckyball and a salt crystal (after Molecule by Jamie Zawinski).", "0.4%", "9s", "1.8%"),
     ("Departure Board", "Split-flap rows from the other tools on the desk: states and counts, never titles.", "1.9%", "8s", "5.5%"),
 ]
 HISTORY = [
@@ -623,6 +624,7 @@ WEAR = [
     ("hyper-cell", "1.0%", " 2s", " 3.1%"),
     ("phase-knot", "0.6%", " 2s", " 2.1%"),
     ("conduit-run", "1.5%", "11s", " 3.8%"),
+    ("valence-spin", "0.4%", " 9s", " 1.8%"),
     ("departure-board", "1.9%", " 8s", " 5.5%"),
 ]
 # The rows share what the window has left above the hold lines below them,

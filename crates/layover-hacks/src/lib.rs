@@ -107,6 +107,13 @@ pub struct Hack {
     pub source: &'static str,
 }
 
+/// Valence Spin: one sphere per atom and one cylinder per stick, sized for
+/// its largest structure (the buckyball's 60 atoms and 90 bonds).
+const VALENCE_SPIN_DRAWS: &[MeshDraw] = &[
+    MeshDraw { mesh: MeshSource::Sphere, instances: 60 },
+    MeshDraw { mesh: MeshSource::Cylinder, instances: 90 },
+];
+
 pub const HACKS: &[Hack] = &[
     Hack {
         id: "night-mail",
@@ -689,6 +696,20 @@ pub const HACKS: &[Hack] = &[
             cull: MeshCull::Back,
         }),
         source: include_str!("hacks/conduit-run.wgsl"),
+    },
+    Hack {
+        id: "valence-spin",
+        name: "Valence Spin",
+        about: "Ball-and-stick molecules tumbling across the dark, from benzene and caffeine to a buckyball and a salt crystal (after Molecule by Jamie Zawinski).",
+        text_heavy: false,
+        hue_turn: true,
+        board: false,
+        raymarch: false,
+        feedback: None,
+        particles: None,
+        lines: None,
+        mesh: Some(Mesh { draws: VALENCE_SPIN_DRAWS, cull: MeshCull::Back }),
+        source: include_str!("hacks/valence-spin.wgsl"),
     },
     Hack {
         id: "departure-board",
