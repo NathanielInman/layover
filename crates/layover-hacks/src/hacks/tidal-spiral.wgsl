@@ -863,5 +863,8 @@ fn hack(p: vec2<f32>, _t: f32) -> vec3<f32> {
     let hot = clamp(s.a * 0.55 + halo.a * 0.10, 0.0, 1.5);
     let incand = smoothstep(0.42, 1.30, hot) * 0.52 * smoothstep(0.03, 0.32, mapped_lum);
     out_col = mix(out_col, vec3<f32>(1.0, 0.97, 0.92), incand);
-    return clamp(out_col, vec3<f32>(0.0), vec3<f32>(1.0));
+    // On a tall canvas the galaxies meet over the same middle every time:
+    // dimmer there, so it wears like the rest.
+    let room = mix(0.60, 1.0, smoothstep(0.7, 1.7, aspect()));
+    return clamp(out_col * room, vec3<f32>(0.0), vec3<f32>(1.0));
 }
