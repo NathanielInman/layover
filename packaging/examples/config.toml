@@ -168,6 +168,36 @@ antialias = true
 # its work, so anyone walking past can see whatever is in the folder.
 images = ""
 
+[saver.immich]
+# Pull pictures dynamically from an Immich server instead of a folder
+# (mutually exclusive with saver.images). Empty means off. Only non-trashed
+# timeline images are shown.
+# Create a read-only API key with `asset.read`, `asset.view`, `person.read`
+# (for `people`) and `album.read` (for `albums`).
+# WARNING: the saver shows these pictures before the lock (line.lock) does
+# its work, so anyone walking past can see matching photos.
+url = ""
+
+# Command that prints the Immich API key on stdout (preferred so the key
+# stays out of this file), e.g. ["broker", "get", "IMMICH_API_KEY"].
+# Store it in the public tier in broker so the unattended saver does not pop
+# an approval prompt.
+key_command = []
+
+# Direct API key fallback when `key_command` is empty.
+api_key = ""
+
+# Filter by person names (case-insensitive): matches photos showing ANY
+# listed person. Empty does not filter by person.
+people = []
+
+# Filter by album names (case-insensitive): matches photos in ANY listed
+# album. When both `people` and `albums` are set, both must match.
+albums = []
+
+# When true, show only favorite photos (combined with `people` and `albums`).
+favorites = false
+
 [bar]
 # The layer-shell namespace of your bar's surface, so the drawer can open
 # from the clicked moon.

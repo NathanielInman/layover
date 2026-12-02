@@ -273,6 +273,47 @@ pub struct Saver {
     /// with its subfolders. Empty means none: they sit out of the rotation.
     /// Layover never captures the desktop.
     pub images: String,
+    /// Dynamic picture source from an Immich server (people, albums,
+    /// favorites). Empty `url` means none. Mutually exclusive with `images`.
+    pub immich: Immich,
+}
+
+/// Immich picture source for Tier I hacks (`[saver.immich]`).
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct Immich {
+    /// Server base URL, e.g. `http://192.168.1.51:30041`. Empty turns Immich off.
+    pub url: String,
+    /// Program and arguments that print the API key on stdout, e.g.
+    /// `["broker", "get", "IMMICH_API_KEY"]`. Preferred over `api_key`.
+    pub key_command: Vec<String>,
+    /// Direct API key fallback when `key_command` is empty.
+    pub api_key: String,
+    /// Person names (case-insensitive); matches photos containing ANY listed person.
+    pub people: Vec<String>,
+    /// Album names (case-insensitive); matches photos in ANY listed album.
+    pub albums: Vec<String>,
+    /// When true, show only favorite photos.
+    pub favorites: bool,
+}
+
+impl Immich {
+    /// Base server URL (without trailing `/` or `/api`); `None` when empty.
+    pub fn base_url(&self) -> Option<String> {
+        let raw = self.url.trim();
+        if raw.is_empty() {
+            return None;
+        }
+        let mut s = raw.trim_end_matches('/');
+        if let Some(stripped) = s.strip_suffix("/api") {
+            s = stripped.trim_end_matches('/');
+        }
+        if s.is_empty() { None } else { Some(s.to_string()) }
+    }
+
+    pub fn is_configured(&self) -> bool {
+        self.base_url().is_some()
+    }
 }
 
 impl Default for Saver {
@@ -283,6 +324,7 @@ impl Default for Saver {
             often: Vec::new(),
             antialias: true,
             images: String::new(),
+            immich: Immich::default(),
         }
     }
 }
@@ -302,6 +344,11 @@ impl Saver {
             }
             _ => Some(std::path::PathBuf::from(raw)),
         }
+    }
+
+    /// Whether either a local picture folder or Immich is configured.
+    pub fn has_picture_source(&self) -> bool {
+        self.images_dir().is_some() || self.immich.is_configured()
     }
 }
 
@@ -521,6 +568,23 @@ impl Config {
         if !matches!(self.theme.from.as_str(), "waybar" | "none") {
             bail!("theme.from is \"{}\"; use \"waybar\" or \"none\"", self.theme.from);
         }
+        let im = &self.saver.immich;
+        if self.saver.images_dir().is_some() && !im.url.trim().is_empty() {
+            bail!("set saver.images or saver.immich.url, not both");
+        }
+        if let Some(url) = im.base_url() {
+            if !url.starts_with("http://") && !url.starts_with("https://") {
+                bail!("saver.immich.url must start with http:// or https://");
+            }
+            if im.key_command.first().is_some_and(|p| p.trim().is_empty()) {
+                bail!("saver.immich.key_command starts with an empty program name");
+            }
+            if im.key_command.is_empty() && im.api_key.trim().is_empty() {
+                bail!("saver.immich needs key_command or api_key");
+            }
+        } else if !im.url.trim().is_empty() {
+            bail!("saver.immich.url must start with http:// or https://");
+        }
         Ok(())
     }
 
@@ -715,6 +779,19 @@ impl Config {
                 "line.lock is \"dark\" but line.dark is off, so the session never locks.".into(),
             );
         }
+        let im = &self.saver.immich;
+        if !im.is_configured()
+            && (!im.people.is_empty()
+                || !im.albums.is_empty()
+                || im.favorites
+                || !im.key_command.is_empty()
+                || !im.api_key.trim().is_empty())
+        {
+            out.push(
+                "saver.immich.url is empty, so its other [saver.immich] settings are ignored."
+                    .into(),
+            );
+        }
         out
     }
 
@@ -760,21 +837,27 @@ mod tests {
         assert_eq!(Config::parse("").unwrap(), Config::default());
     }
 
+    fn check_table_keys(prefix: &str, defaults: &toml::Table, shipped: &toml::Table) {
+        for (key, val) in defaults {
+            let full = if prefix.is_empty() { key.to_string() } else { format!("{prefix}.{key}") };
+            if let Some(sub_def) = val.as_table() {
+                let sub_have = shipped
+                    .get(key)
+                    .and_then(|t| t.as_table())
+                    .unwrap_or_else(|| panic!("example is missing [{full}]"));
+                check_table_keys(&full, sub_def, sub_have);
+            } else {
+                assert!(shipped.contains_key(key), "example is missing {full}");
+            }
+        }
+    }
+
     #[test]
     fn shipped_example_names_every_key() {
         let shipped: toml::Table = toml::from_str(SHIPPED).unwrap();
         let defaults: toml::Table =
             toml::from_str(&toml::to_string(&Config::default()).unwrap()).unwrap();
-        for (section, keys) in &defaults {
-            let keys = keys.as_table().unwrap();
-            let have = shipped
-                .get(section)
-                .and_then(|t| t.as_table())
-                .unwrap_or_else(|| panic!("example is missing [{section}]"));
-            for key in keys.keys() {
-                assert!(have.contains_key(key), "example is missing {section}.{key}");
-            }
-        }
+        check_table_keys("", &defaults, &shipped);
     }
 
     #[test]
@@ -850,5 +933,50 @@ mod tests {
         let cfg = Config::parse("[saver]\nantialias = false").unwrap();
         assert!(!cfg.saver.antialias);
         assert!(cfg.loosened().is_empty());
+    }
+
+    #[test]
+    fn immich_config_parses_normalizes_and_validates() {
+        assert!(!Saver::default().has_picture_source());
+        let cfg = Config::parse(
+            r#"
+[saver.immich]
+url = "http://192.168.1.51:30041/api/"
+key_command = ["broker", "get", "IMMICH_API_KEY"]
+people = ["Nate", "Alex"]
+albums = ["Family"]
+favorites = true
+"#,
+        )
+        .unwrap();
+        assert!(cfg.saver.has_picture_source());
+        assert!(cfg.saver.immich.is_configured());
+        assert_eq!(cfg.saver.immich.base_url().as_deref(), Some("http://192.168.1.51:30041"));
+        assert_eq!(cfg.saver.immich.people, ["Nate", "Alex"]);
+        assert_eq!(cfg.saver.immich.albums, ["Family"]);
+        assert!(cfg.saver.immich.favorites);
+        assert!(cfg.notes().is_empty());
+        assert!(cfg.loosened().is_empty());
+
+        // Validation errors: bad URL scheme, missing key, empty key_command[0], mutual exclusion.
+        assert!(Config::parse("[saver.immich]\nurl = \"ftp://host\"\napi_key = \"k\"").is_err());
+        assert!(Config::parse("[saver.immich]\nurl = \"/api\"\napi_key = \"k\"").is_err());
+        assert!(Config::parse("[saver.immich]\nurl = \"http://host:30041\"").is_err());
+        assert!(
+            Config::parse("[saver.immich]\nurl = \"http://host:30041\"\nkey_command = [\"\"]")
+                .is_err()
+        );
+        assert!(
+            Config::parse(
+                "[saver]\nimages = \"~/Pictures\"\n[saver.immich]\nurl = \"http://host:30041\"\napi_key = \"k\""
+            )
+            .is_err()
+        );
+
+        // Ignored settings note when url is empty.
+        let cfg = Config::parse("[saver.immich]\npeople = [\"Nate\"]").unwrap();
+        assert!(!cfg.saver.immich.is_configured());
+        assert_eq!(cfg.notes().len(), 1);
+        assert!(cfg.notes()[0].contains("saver.immich.url is empty"));
     }
 }

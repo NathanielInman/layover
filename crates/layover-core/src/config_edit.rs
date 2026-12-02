@@ -24,6 +24,7 @@ pub fn set_weight(text: &str, id: &str, weight: Weight) -> Result<String> {
         doc = format!("{text}{sep}[saver]\n").parse().context("reading the config")?;
     }
     let saver = doc["saver"].as_table_mut().context("[saver] is not a table")?;
+    saver.set_implicit(false);
     let listed = strings(saver.get("hacks"));
     if !listed.is_empty() && weight != Weight::Never && !listed.iter().any(|h| h == id) {
         push(saver, "hacks", id);
@@ -151,5 +152,15 @@ mod tests {
         assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
         assert!(std::fs::read_to_string(&real).unwrap().starts_with("# mine"));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn editing_saver_with_only_immich_subtable_keeps_valid_toml() {
+        let t = "[saver.immich]\nurl = \"http://192.168.1.51:30041\"\napi_key = \"k\"\npeople = [\"Nate\"]\n";
+        let out = set_weight(t, "guards-lantern", Weight::Often).unwrap();
+        assert!(out.contains("[saver]\n"), "explicit [saver] header:\n{out}");
+        let cfg = Config::parse(&out).unwrap();
+        assert_eq!(cfg.saver.weight("guards-lantern"), Weight::Often);
+        assert_eq!(cfg.saver.immich.people, ["Nate"]);
     }
 }
