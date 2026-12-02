@@ -269,11 +269,39 @@ pub struct Saver {
     pub often: Vec<String>,
     /// Smooth stair-steps in the care pass with a lightweight FXAA pass.
     pub antialias: bool,
+    /// The picture folder the picture hacks (Tier I) draw from, searched
+    /// with its subfolders. Empty means none: they sit out of the rotation.
+    /// Layover never captures the desktop.
+    pub images: String,
 }
 
 impl Default for Saver {
     fn default() -> Self {
-        Saver { hacks: Vec::new(), skip: Vec::new(), often: Vec::new(), antialias: true }
+        Saver {
+            hacks: Vec::new(),
+            skip: Vec::new(),
+            often: Vec::new(),
+            antialias: true,
+            images: String::new(),
+        }
+    }
+}
+
+impl Saver {
+    /// `images` with a leading `~` expanded; `None` when it is empty.
+    pub fn images_dir(&self) -> Option<std::path::PathBuf> {
+        let raw = self.images.trim();
+        if raw.is_empty() {
+            return None;
+        }
+        let home = || std::env::var_os("HOME").map(std::path::PathBuf::from);
+        match raw.strip_prefix('~') {
+            Some("") => home(),
+            Some(rest) if rest.starts_with('/') => {
+                home().map(|h| h.join(rest.trim_start_matches('/')))
+            }
+            _ => Some(std::path::PathBuf::from(raw)),
+        }
     }
 }
 
@@ -802,6 +830,19 @@ mod tests {
             Config::default().summary(),
             "Saver after 15m · lock with the dark · screens off after 1h"
         );
+    }
+
+    #[test]
+    fn the_picture_folder_is_off_by_default_and_expands_home() {
+        assert_eq!(Saver::default().images_dir(), None);
+        let cfg = Config::parse("[saver]\nimages = \"/srv/pictures\"").unwrap();
+        assert_eq!(cfg.saver.images_dir(), Some(std::path::PathBuf::from("/srv/pictures")));
+        assert!(cfg.loosened().is_empty());
+        if let Some(home) = std::env::var_os("HOME") {
+            let cfg = Config::parse("[saver]\nimages = \"~/Pictures/layover\"").unwrap();
+            let want = std::path::PathBuf::from(home).join("Pictures/layover");
+            assert_eq!(cfg.saver.images_dir(), Some(want));
+        }
     }
 
     #[test]

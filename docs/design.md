@@ -279,7 +279,8 @@ fading ones pass deterministically and Z-occlude near geometry over far geometry
 
 `[bar]`, `[drawer]` and `[theme]` set where the drawer opens from, its size
 and its look; the rest is the idle line, holds, care, power and the saver
-(`hacks`, `skip`, `often` and `antialias`, which defaults to `true`).
+(`hacks`, `skip`, `often`, `antialias`, which defaults to `true`, and
+`images`, the picture folder for the picture hacks, empty by default).
 
 The rotation is `saver.hacks` (every hack when empty, in order) without
 `saver.skip`; each hack in `saver.often` takes a second turn half a round
