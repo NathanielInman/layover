@@ -117,6 +117,11 @@ const VALENCE_SPIN_DRAWS: &[MeshDraw] = &[
     MeshDraw { mesh: MeshSource::Cylinder, instances: 90 },
 ];
 
+/// Far Meridian's globe: fine enough that a planet half the screen tall keeps a round limb.
+fn far_meridian_globe() -> MeshData {
+    mesh::sphere(144, 72)
+}
+
 pub const HACKS: &[Hack] = &[
     Hack {
         id: "night-mail",
@@ -727,6 +732,26 @@ pub const HACKS: &[Hack] = &[
         lines: None,
         mesh: Some(Mesh { draws: polyhedra::MESH_DRAWS, cull: MeshCull::None }),
         source: include_str!("hacks/facet-bloom.wgsl"),
+    },
+    Hack {
+        id: "far-meridian",
+        name: "Far Meridian",
+        about: "Procedural worlds turning through day and night as they drift across the dark: seas and cities, rust deserts, ice, ringed giants and lava (after GLPlanet by David Konerding).",
+        text_heavy: false,
+        hue_turn: true,
+        board: false,
+        raymarch: false,
+        feedback: None,
+        particles: None,
+        lines: None,
+        mesh: Some(Mesh {
+            draws: &[
+                MeshDraw { mesh: MeshSource::Custom(far_meridian_globe), instances: 1 },
+                MeshDraw { mesh: MeshSource::Torus, instances: 1 },
+            ],
+            cull: MeshCull::Back,
+        }),
+        source: include_str!("hacks/far-meridian.wgsl"),
     },
     Hack {
         id: "departure-board",

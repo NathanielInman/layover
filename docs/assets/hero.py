@@ -43,7 +43,7 @@ FONT = "JetBrains Mono, DejaVu Sans Mono, Menlo, Consolas, monospace"
 # The README's alt text says the same.
 ALT = (
     "A floating waybar of frosted pills over a desktop with a terminal, where layover wear lists every hack "
-    "passing rule one: Night Mail, Frost Aurora, Signal Lamps, Starfield, Menger Vault, Quasi Lattice, Ripple Tank, Moire Loom, Julia Filigree, Prism Barrel, Helix Tunnel, Pulsar Ridge, Truchet Weave, Voronoi Glass, Apollonian Lace, Marble Vein, Flux Grid, Lava Drift, Klein Fold, Reagent Bloom, Fault Strata, Ember Plume, Spore Cloud, Crystal Reef, Flame Veil, Star Shell, Tidal Spiral, Silk Flurry, Fluid Beads, Silver Shoal, Wisp Swarm, Ribbon Trace, Cycloid Rose, Hyper Cell, Phase Knot, Conduit Run, Valence Spin, Facet Bloom, the Departure Board, Cipher Rain, Dispatch Crawl, Word Drift and Turntable with their average level, longest "
+    "passing rule one: Night Mail, Frost Aurora, Signal Lamps, Starfield, Menger Vault, Quasi Lattice, Ripple Tank, Moire Loom, Julia Filigree, Prism Barrel, Helix Tunnel, Pulsar Ridge, Truchet Weave, Voronoi Glass, Apollonian Lace, Marble Vein, Flux Grid, Lava Drift, Klein Fold, Reagent Bloom, Fault Strata, Ember Plume, Spore Cloud, Crystal Reef, Flame Veil, Star Shell, Tidal Spiral, Silk Flurry, Fluid Beads, Silver Shoal, Wisp Swarm, Ribbon Trace, Cycloid Rose, Hyper Cell, Phase Knot, Conduit Run, Valence Spin, Facet Bloom, Far Meridian, the Departure Board, Cipher Rain, Dispatch Crawl, Word Drift and Turntable with their average level, longest "
     "lit dwell and hottest area. Layover's lamp in the bar is a dim moon. A click on it springs the drawer out: "
     "the Now tab says Armed with the idle line drawn to scale, the saver at 15m and the lock and screens off at 1h, "
     "nothing holding it, holds of 30m to 4h, and the hacks up next with Start saver now and Skip; the Hacks tab is a "
@@ -126,6 +126,7 @@ HACK_ROWS = [
     ("Conduit Run", "Glossy pipes laying themselves through a 3D lattice on ball joints and rounded elbows, then draining away for the next run (after Pipes by Marcelo F. Vianna).", "1.5%", "11s", "3.8%"),
     ("Valence Spin", "Ball-and-stick molecules tumbling across the dark, from benzene and caffeine to a buckyball and a salt crystal (after Molecule by Jamie Zawinski).", "0.4%", "9s", "1.8%"),
     ("Facet Bloom", "The uniform polyhedra, Platonic, Archimedean, snub and stellated, tumbling across the dark and each growing out of the last (after Polyhedra by Zvi Har'El and Jamie Zawinski).", "0.9%", "12s", "4.2%"),
+    ("Far Meridian", "Procedural worlds turning through day and night as they drift across the dark: seas and cities, rust deserts, ice, ringed giants and lava (after GLPlanet by David Konerding).", "0.9%", "13s", "1.6%"),
     ("Departure Board", "Split-flap rows from the other tools on the desk: states and counts, never titles.", "1.9%", "8s", "5.5%"),
     ("Cipher Rain", "Strands of signal marks raining down columns at five depths as the camera drifts between them (after GLMatrix and XMatrix by Jamie Zawinski).", "2.0%", "2s", "2.2%"),
     ("Dispatch Crawl", "A dispatch from the night line crawling up a plane tipped back toward the stars and fading into the distance (after Starwars by Jamie Zawinski and Claudio Matsuoka).", "0.5%", "2s", "2.9%"),
@@ -631,6 +632,7 @@ WEAR = [
     ("conduit-run", "1.5%", "11s", " 3.8%"),
     ("valence-spin", "0.4%", " 9s", " 1.8%"),
     ("facet-bloom", "0.9%", "12s", " 4.2%"),
+    ("far-meridian", "0.9%", "13s", " 1.6%"),
     ("departure-board", "1.9%", " 8s", " 5.5%"),
     ("cipher-rain", "2.0%", " 2s", " 2.2%"),
     ("dispatch-crawl", "0.5%", " 2s", " 2.9%"),
