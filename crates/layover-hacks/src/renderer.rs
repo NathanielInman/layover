@@ -1283,7 +1283,9 @@ impl Renderer {
     }
 
     /// Compile a hack ahead of time. A shader error comes back as an error
-    /// instead of taking the process down.
+    /// instead of taking the process down, and leaves the renderer able to
+    /// show any other hack; `draw_canvas` fails the same way, before it
+    /// records anything.
     pub fn prepare(&mut self, hack: &'static Hack) -> Result<()> {
         if self.hack_pipes.contains_key(hack.id) {
             return Ok(());
@@ -1346,7 +1348,15 @@ impl Renderer {
         } else {
             None
         };
-        let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        // An error outside a scope panics. A shader that does not validate,
+        // a driver that can't build it and a GPU without room for its meshes
+        // all come back as errors, so the caller can show another hack.
+        let scopes = [
+            wgpu::ErrorFilter::OutOfMemory,
+            wgpu::ErrorFilter::Internal,
+            wgpu::ErrorFilter::Validation,
+        ]
+        .map(|f| self.device.push_error_scope(f));
         let board = if hack.board {
             BOARD_BINDING.replace("CELLS", &crate::board::CELLS.to_string())
         } else {
@@ -1485,7 +1495,10 @@ impl Renderer {
             let mesh_pipe = self.build_mesh_pipeline(hack.id, mesh_layout, &module, cull);
             (mesh_pipe, MeshBuffers { vertex, index, draws })
         });
-        if let Some(err) = pollster::block_on(scope.pop()) {
+        // Innermost first; every scope is popped, whatever the others held.
+        let errors: Vec<_> =
+            scopes.into_iter().rev().map(|s| pollster::block_on(s.pop())).collect();
+        if let Some(err) = errors.into_iter().flatten().next() {
             return Err(anyhow!("hack {} does not compile: {err}", hack.id));
         }
         if let Some(step_pipe) = step_pipe {
@@ -1508,7 +1521,9 @@ impl Renderer {
         Ok(())
     }
 
-    /// Draw the hack over the whole canvas and run the limiter.
+    /// Draw the hack over the whole canvas and run the limiter. An error
+    /// means this hack can't be drawn; the encoder is untouched and the next
+    /// hack can have it.
     pub fn draw_canvas(&mut self, encoder: &mut wgpu::CommandEncoder, frame: &Frame) -> Result<()> {
         self.prepare(frame.hack)?;
         let off_size =
