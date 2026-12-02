@@ -46,7 +46,7 @@ Three stations and a lock, measured from the last input:
 | Station | Default | What happens |
 | --- | --- | --- |
 | Saver | `15m` | A hack starts on every output. Any input dismisses it. |
-| Lock | `dark` | The lock command runs (hyprlock until Layover's own lock). |
+| Lock | `dark` | The lock command runs (hyprlock until Layover's own lock), and counts once the lock is up. |
 | Dark | `1h` | Every output's power goes off. |
 
 `line.saver` and `line.dark` take a duration of at least `1m`, or `"off"`.
@@ -57,9 +57,11 @@ screenshot and clock sit still.
 
 Idle comes from `ext-idle-notify-v1`. Version 2's
 `get_input_idle_notification` ignores idle inhibitors, so Layover reads them
-itself (see holds) and can skip the ones that are always on. Without
-version 2 Layover falls back to `get_idle_notification`, logs that inhibitors
-can no longer be filtered, and every inhibitor holds the line.
+itself (see holds) and can skip the ones that are always on. It uses that
+only where it can read them, which is Hyprland, or with `holds.inhibitors`
+off. Anywhere else, and without version 2, it uses `get_idle_notification`,
+logs that inhibitors can't be filtered, and every inhibitor holds the line:
+a saver must never start over a video because nothing could see it.
 
 A 10 second idle probe beside the stations tells the daemon when the last
 input was, so the drawer's rail and the lamp can count down to the saver.
@@ -69,7 +71,52 @@ since a station's notification only resumes after it fired.
 
 Output power uses `zwlr_output_power_manager_v1`. Without it the daemon runs
 `line.dark_command` and `line.wake_command` when set, and otherwise logs that
-it cannot turn the screens off.
+it cannot turn the screens off. An output that appears during the dark (a
+monitor whose standby drops its link comes back lit) is turned off again 3
+seconds later, up to five times a dark; then the lamp says a screen keeps
+waking. A daemon that starts while every output is off starts in the dark, so
+the first input still wakes them.
+
+### The lock
+
+The lock command is a child the daemon watches. Asking for the lock is not
+being locked: the model counts the session as locked, and stops the saver
+under it, only once the lock is up. Hyprland says so (`j/locked`); elsewhere
+a program still running after 2 seconds counts. One that ends early, or runs
+for 10 seconds without locking, has failed. While nobody is at the desk a
+failed lock is tried again after 5, 15, 30 and then every 60 seconds; the
+saver stays up meanwhile, the history says it failed, and the lamp stays
+amber until a lock works. A lock that crashes later is started again the same
+way. `line.lock_command`'s program may be a name, a path or `~/...`, and
+`doctor` looks for it exactly as the daemon does.
+
+logind (the system bus) also asks for the lock: `loginctl lock-session`
+(the session's `Lock` signal; not used when the lock command is itself
+`loginctl`), and `PrepareForSleep` with `line.lock_before_sleep` (default
+`true`, unused while `line.lock` is `"off"`). A delay inhibitor holds the
+sleep until the lock is up, 4 seconds at most. Without logind the daemon says
+so once.
+
+### When something fails
+
+Layover never leaves a still desktop, a lit panel or an open session behind
+and calls it done.
+
+- A saver that ends on its own while nobody is at the desk is started again
+  after 5, 15, 30 and then every 60 seconds. After three runs in a row of
+  under a minute the lamp says the saver keeps failing. Input cancels it.
+- A saver told to stop that hasn't after 3 seconds is killed; one asked for
+  while the last is still stopping starts when that one has ended.
+- The daemon starts the saver from the file it was started from, or, once an
+  upgrade has replaced that, from its own running image.
+- A config that can't be read as a whole costs only the keys that are wrong:
+  the daemon runs on the rest, the log and `layover check` name each, and the
+  lamp says part of it is not used. An id no hack has, in `hacks`, `skip` or
+  `often`, is passed over and noted.
+- In the saver, a hack the GPU refuses gives its turn to another (black when
+  none is left), an output that appears is covered, and one whose surface is
+  lost is set up again. One that has taken no frame for 2 seconds shows a
+  frozen frame, so the saver ends and the daemon starts another.
 
 ### Holds
 
@@ -79,15 +126,24 @@ When a station is reached, the daemon checks what holds it:
 | --- | --- | --- |
 | Inhibitor | Hyprland clients with `inhibitingIdle`, minus `holds.ignore` | saver, lock, dark |
 | Microphone | an uncorked `pactl` source output that is not a level meter | saver, lock, dark |
-| Audio | an uncorked, unmuted `pactl` sink input | `holds.audio`: `"dark"` (default), `"all"` or `"off"` |
+| Audio | an uncorked, unmuted `pactl` sink input | `holds.audio`: `"dark"` (default), `"all"` (saver, lock and dark) or `"off"`; never the lock screen's own dark |
+| Not answering | Hyprland's socket or `pactl` is there but gave no answer | saver, dark; for three readings in a row |
 | On air | Logbook recording or dictating (the line), `feeds.hold_on_air` | saver, lock, dark |
 | Meeting soon | Timetable's `soon` or `now` (the line), `feeds.hold_meeting` | saver |
 | Manual | `layover hold <duration>` | saver, lock, dark |
 | Audition | `layover audition` running (its `audition` connection open) | saver, lock, dark |
 
 Audio holds only the dark by default: a static desktop while music plays is
-the worst case for a panel, and a hack under the care rules is not. A held
-station is checked again every 60 seconds while the desk stays idle.
+the worst case for a panel, and a hack under the care rules is not. It doesn't
+hold the lock: with `lock = "dark"`, a Dark station that audio holds still
+locks, and the lock screen goes off `line.locked_dark` later whatever plays,
+because it sits still. A held station is checked again every 60 seconds while
+the desk stays idle.
+
+Holds and whether the session is locked are read on a thread of their own
+(`looker.rs`), so a sound server or a compositor that hangs never holds up
+input, the wake or a command. An answer asked for before input came back is
+dropped.
 
 Streams come from `pactl -f json list sink-inputs` and `source-outputs`, the
 view sway-audio-idle-inhibit uses, run when a station is reached and, while the
@@ -110,8 +166,9 @@ one's `bar` command (`[feeds]`: `timetable bar`, `yard bar`, `waybill bar`,
 the lamp lines it prints (text, class as a string or a list, tooltip). Each
 feed is a child of the daemon with `PR_SET_PDEATHSIG`, read on its own
 thread, and started again with backoff (2 s doubling to a minute) when it
-ends. A command that isn't installed is skipped and named once in the log;
-`[]` turns a feed off.
+ends. A command that isn't installed is skipped and named once in the log,
+and one that has ended six times without ever printing a lamp (another
+program of the same name) isn't started again; `[]` turns a feed off.
 
 `layover-core/src/feeds.rs` turns a lamp into a reading, pure and tested
 against recorded lamps:
@@ -345,13 +402,16 @@ defaults.
 - `layover bar`: the waybar module, one JSON line per lamp change. Waybar
   reads a custom module's tooltip as Pango markup, so `bar` escapes it and
   sets the first line (the state and why) in bold.
+- `layover --version` names the commit it was built from. `layover status`
+  exits 1 when the daemon isn't running. `--help` after any command prints
+  the usage and runs nothing, and a command refuses arguments it doesn't take.
 - `layover doctor`: one `ok`, `fail` or `info` line per check: the config
-  and its hacks, the picture source (`[saver.immich]` with matching count and
+  and its hacks, whether the daemon is this build, the picture source (`[saver.immich]` with matching count and
   any unmatched `people` or `albums` names, or `[saver] images`), the daemon (a
   `status` request) and `layover.service`, the compositor's `ext_idle_notifier_v1`, `zwlr_layer_shell_v1` and
   `zwlr_output_power_manager_v1` (or `line.dark_command`), a Vulkan adapter,
   `pactl`, Hyprland's socket when `holds.inhibitors` is on, the lock and dark
-  commands, the feeds, the waybar module, `layover-board` and GTK 4 with
+  commands (and hyprlock's config, without which it can't lock), logind, the feeds, the waybar module, `layover-board` and GTK 4 with
   gtk4-layer-shell. It changes nothing and exits 1 when a check fails.
 - The feeds: each tool's `bar` command, a child of the daemon (the line).
 - `layover-board`: the drawer. The daemon starts it, from next to its own
@@ -378,10 +438,11 @@ defaults.
 
 ### Socket protocol
 
-One JSON object per line. Requests: `{"cmd":"status"}`, `{"cmd":"watch"}`
+One JSON object per line. Requests: `{"cmd":"status"}`, `{"cmd":"version"}`
+(the reply is `{"version"}`, the daemon's build), `{"cmd":"watch"}`
 (the reply stream stays open and sends a lamp on every change),
-`{"cmd":"hold","secs":N}`, `{"cmd":"release"}`, `{"cmd":"now"}` (start the
-saver now), `{"cmd":"stop"}`, `{"cmd":"toggle","anchor":A}` and
+`{"cmd":"hold","secs":N}` (30 days at most), `{"cmd":"release"}`, `{"cmd":"now"}` (start the
+saver now; an error says why it can't), `{"cmd":"stop"}`, `{"cmd":"toggle","anchor":A}` and
 `{"cmd":"show","anchor":A}` (open the drawer from the bar, `A` being
 bar-anchor's `Anchor` or absent to center it), `{"cmd":"board"}`,
 `{"cmd":"line"}`, `{"cmd":"rotation","hack":ID,"weight":W}` (`W` is
@@ -481,7 +542,7 @@ finds a hack, Escape closes (or leaves a sheet).
 | `held` | amber moon | a station was reached and held, or a manual hold runs |
 | `saver` | frost moon | a hack is running |
 | `dark` | dim moon | screens are off |
-| `loose` | amber moon | config is looser than shipped (in the tooltip too) |
+| `loose` | amber moon | config is looser than shipped, or something failed: the lock, the saver, a screen that won't stay off, part of the config (the tooltip leads with it) |
 | `off` | nothing | the daemon is not running |
 
 The text is the Nerd Font moon (md-weather-night, U+F0594) in every state

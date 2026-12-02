@@ -68,13 +68,23 @@ pub const OUTPUT_POWER: &str = "zwlr_output_power_manager_v1";
 /// What the compositor's globals (`(interface, version)`) mean for this
 /// config: idle notifications for the line, layer-shell for the saver and
 /// output power for the dark.
-pub fn compositor(globals: &[(String, u32)], cfg: &Config) -> Vec<Check> {
+pub fn compositor(globals: &[(String, u32)], cfg: &Config, hyprland: bool) -> Vec<Check> {
     let version = |name: &str| globals.iter().filter(|(i, _)| i == name).map(|(_, v)| *v).max();
     let mut out = vec![];
     out.push(match version(IDLE) {
-        Some(v) if v >= 2 => Check::ok(
+        Some(v) if v >= 2 && !cfg.holds.inhibitors => Check::ok(
+            "ext-idle-notify-v1",
+            format!("version {v}: idle counts input; holds.inhibitors is off"),
+        ),
+        Some(v) if v >= 2 && hyprland => Check::ok(
             "ext-idle-notify-v1",
             format!("version {v}: idle counts input; inhibitors are read from Hyprland"),
+        ),
+        Some(v) if v >= 2 => Check::ok(
+            "ext-idle-notify-v1",
+            format!(
+                "version {v}: every idle inhibitor holds the line (no Hyprland to read them from, so holds.ignore can't apply)"
+            ),
         ),
         Some(v) => Check::ok(
             "ext-idle-notify-v1",
@@ -114,11 +124,32 @@ pub fn module_in(text: &str) -> bool {
     text.contains("layover bar")
 }
 
-/// The lock command, given where its program was found (`None`: nowhere).
-pub fn lock(cfg: &Config, found: Option<PathBuf>) -> Check {
+/// Where hyprlock looks for its config: `$XDG_CONFIG_HOME`, then each of
+/// `$XDG_CONFIG_DIRS`. It exits at once without one.
+pub fn hyprlock_config() -> Option<PathBuf> {
+    let dir = |v: &str| std::env::var_os(v).filter(|d| !d.is_empty());
+    let home = dir("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| dir("HOME").map(|h| PathBuf::from(h).join(".config")));
+    let system = dir("XDG_CONFIG_DIRS").unwrap_or_else(|| "/etc/xdg".into());
+    home.into_iter()
+        .chain(std::env::split_paths(&system))
+        .map(|d| d.join("hypr/hyprlock.conf"))
+        .find(|p| p.is_file())
+}
+
+/// The lock command, given where its program was found (`None`: nowhere)
+/// and where hyprlock's config is.
+pub fn lock(cfg: &Config, found: Option<PathBuf>, hyprlock: Option<PathBuf>) -> Check {
     let prog = cfg.line.lock_command.first().map(String::as_str).unwrap_or("");
+    let is_hyprlock = prog.rsplit('/').next() == Some("hyprlock");
+    let own_config = cfg.line.lock_command.iter().any(|a| a == "-c" || a.starts_with("--config"));
     match (cfg.line.lock, found) {
-        (LockAt::Off, _) => Check::info("lock", "line.lock is off; Layover never locks"),
+        (LockAt::Off, _) => Check::info("lock", "line.lock is off; Layover never locks on idle"),
+        (_, Some(_)) if is_hyprlock && !own_config && hyprlock.is_none() => Check::fail(
+            "lock",
+            "hyprlock has no hyprlock.conf, so it exits and nothing locks (see the hyprlock wiki)",
+        ),
         (_, Some(p)) => Check::ok("lock", format!("{prog} ({})", p.display())),
         (_, None) => {
             Check::fail("lock", format!("`{prog}` is not installed; the session can't lock"))
@@ -193,29 +224,34 @@ mod tests {
     #[test]
     fn a_full_compositor_passes() {
         let g = globals(&[("wl_compositor", 6), (IDLE, 2), (LAYER_SHELL, 5), (OUTPUT_POWER, 1)]);
-        let checks = compositor(&g, &Config::default());
+        let checks = compositor(&g, &Config::default(), true);
         assert!(!failed(&checks), "{checks:?}");
-        assert!(checks[0].detail.starts_with("version 2"));
+        assert!(checks[0].detail.contains("read from Hyprland"));
+        let sway = compositor(&g, &Config::default(), false);
+        assert!(sway[0].detail.contains("every idle inhibitor"), "{}", sway[0].detail);
     }
 
     #[test]
     fn what_a_missing_protocol_costs() {
         let cfg = Config::default();
-        let checks = compositor(&globals(&[(LAYER_SHELL, 4), (OUTPUT_POWER, 1)]), &cfg);
+        let checks = compositor(&globals(&[(LAYER_SHELL, 4), (OUTPUT_POWER, 1)]), &cfg, true);
         assert_eq!(status(&checks, "ext-idle-notify-v1"), Status::Fail);
 
-        let checks = compositor(&globals(&[(IDLE, 1), (OUTPUT_POWER, 1)]), &cfg);
+        let checks = compositor(&globals(&[(IDLE, 1), (OUTPUT_POWER, 1)]), &cfg, true);
         assert_eq!(status(&checks, "ext-idle-notify-v1"), Status::Ok);
         assert!(checks[0].detail.contains("version 1 only"));
         assert_eq!(status(&checks, "wlr-layer-shell"), Status::Fail);
 
         // No output power: a dark command stands in, else the dark can't work.
         let g = globals(&[(IDLE, 2), (LAYER_SHELL, 4)]);
-        assert_eq!(status(&compositor(&g, &cfg), "wlr-output-power-management"), Status::Fail);
+        assert_eq!(
+            status(&compositor(&g, &cfg, true), "wlr-output-power-management"),
+            Status::Fail
+        );
         let with_command =
             Config::parse("[line]\ndark_command = [\"true\"]\nwake_command = [\"true\"]").unwrap();
         assert_eq!(
-            status(&compositor(&g, &with_command), "wlr-output-power-management"),
+            status(&compositor(&g, &with_command, true), "wlr-output-power-management"),
             Status::Info
         );
     }
@@ -229,11 +265,19 @@ mod tests {
     #[test]
     fn the_lock_command() {
         let cfg = Config::default();
-        assert_eq!(lock(&cfg, Some("/usr/bin/hyprlock".into())).status, Status::Ok);
-        let missing = lock(&cfg, None);
+        let found = || Some(PathBuf::from("/usr/bin/hyprlock"));
+        let conf = || Some(PathBuf::from("/home/me/.config/hypr/hyprlock.conf"));
+        assert_eq!(lock(&cfg, found(), conf()).status, Status::Ok);
+        let bare = lock(&cfg, found(), None);
+        assert_eq!(bare.status, Status::Fail, "hyprlock exits without a config");
+        let own = Config::parse("[line]\nlock_command = [\"hyprlock\", \"-c\", \"x\"]").unwrap();
+        assert_eq!(lock(&own, found(), None).status, Status::Ok);
+        let sway = Config::parse("[line]\nlock_command = [\"swaylock\"]").unwrap();
+        assert_eq!(lock(&sway, found(), None).status, Status::Ok);
+        let missing = lock(&cfg, None, None);
         assert_eq!(missing.status, Status::Fail);
         assert!(missing.detail.contains("hyprlock"));
         let off = Config::parse("[line]\nlock = \"off\"").unwrap();
-        assert_eq!(lock(&off, None).status, Status::Info);
+        assert_eq!(lock(&off, None, None).status, Status::Info);
     }
 }

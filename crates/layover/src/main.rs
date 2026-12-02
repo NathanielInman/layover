@@ -5,7 +5,10 @@ mod daemon;
 mod doctor;
 mod feeds;
 mod hud;
+mod locker;
 mod log;
+mod logind;
+mod looker;
 mod saver;
 mod wayland;
 
@@ -23,6 +26,9 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::Duration;
 
+/// The version and the commit it was built from.
+pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), env!("LAYOVER_BUILD"));
+
 const USAGE: &str = "\
 layover: a screensaver for Wayland that looks after your monitor
 
@@ -32,7 +38,8 @@ Usage:
   layover toggle [--center]      open or close the drawer from the clicked moon
   layover show [--center]        open the drawer
   layover menu [--center]        the quick menu: holds, start, Audition (the lamp's right click)
-  layover status                 what the idle line is doing, and why
+  layover status                 what the idle line is doing, and why (exits 1 when the
+                                 daemon isn't running)
   layover now                    start the saver now
   layover stop                   stop the saver
   layover hold <duration>        hold the saver, the lock and the dark (\"1h\", \"30m\");
@@ -81,13 +88,14 @@ fn run(args: &[String]) -> Result<i32> {
         return Ok(0);
     };
     let rest = &args[1..];
+    // Before anything runs: asking what a command does must not do it.
+    if rest.iter().any(|a| a == "-h" || a == "--help") {
+        print!("{USAGE}");
+        return Ok(0);
+    }
+    check_args(cmd, rest)?;
     match cmd.as_str() {
-        "daemon" => {
-            let cfg = load_config()?;
-            layover_hacks::run_order(&cfg.saver).map_err(|e| anyhow!("[saver] {e}"))?;
-            daemon::run(cfg)?;
-            Ok(0)
-        }
+        "daemon" => daemon_cmd(),
         "saver" => saver_cmd(rest),
         "audition" => {
             let cfg = load_config()?;
@@ -111,7 +119,15 @@ fn run(args: &[String]) -> Result<i32> {
         "status" => {
             match ask(&Request::Status) {
                 Ok(lamp) => println!("{}", lamp.tooltip),
-                Err(_) => println!("{}", Lamp::off().tooltip),
+                Err(_) if connect().is_err() => {
+                    println!("{}", Lamp::off().tooltip);
+                    println!(
+                        "`layover doctor` says why; its log is {}.",
+                        paths::log_file().display()
+                    );
+                    return Ok(1);
+                }
+                Err(e) => return Err(e.context("the daemon is running but didn't answer")),
             }
             Ok(0)
         }
@@ -183,7 +199,7 @@ fn run(args: &[String]) -> Result<i32> {
         "wear" => wear_cmd(rest),
         "thumbs" => thumbs_cmd(rest),
         "-V" | "--version" | "version" => {
-            println!("layover {}", env!("CARGO_PKG_VERSION"));
+            println!("layover {VERSION}");
             Ok(0)
         }
         "-h" | "--help" | "help" => {
@@ -192,6 +208,37 @@ fn run(args: &[String]) -> Result<i32> {
         }
         other => bail!("no command `{other}` (`layover help` lists them)"),
     }
+}
+
+/// Refuse arguments a command doesn't take, so a typo is not ignored.
+fn check_args(cmd: &str, rest: &[String]) -> Result<()> {
+    let (most, flags): (usize, &[&str]) = match cmd {
+        "daemon" | "bar" | "status" | "now" | "stop" | "release" | "check" | "doctor" | "hacks" => {
+            (0, &[])
+        }
+        "toggle" | "show" | "menu" => (1, &["--center"]),
+        "hold" | "next" => (1, &[]),
+        _ => return Ok(()),
+    };
+    if let Some(odd) = rest
+        .iter()
+        .find(|a| rest.len() > most || (!flags.is_empty() && !flags.contains(&a.as_str())))
+    {
+        bail!("`layover {cmd}` doesn't take `{odd}` (`layover help` lists the commands)");
+    }
+    Ok(())
+}
+
+/// The daemon, on as much of the config as can be used: a typo must not cost
+/// the saver, the lock and the dark.
+fn daemon_cmd() -> Result<i32> {
+    let (mut cfg, mut problems) = Config::load_or_salvage(&paths::config_file());
+    if let Err(e) = layover_hacks::run_order(&cfg.saver) {
+        problems.push(format!("[saver] {e}"));
+        cfg.saver = Default::default();
+    }
+    daemon::run(cfg, problems).inspect_err(|e| log::log(&format!("the daemon ended: {e:#}")))?;
+    Ok(0)
 }
 
 fn print_reply(lamp: Lamp) -> Result<i32> {
@@ -206,13 +253,27 @@ fn connect() -> Result<UnixStream> {
 
 fn ask(req: &Request) -> Result<Lamp> {
     let mut s = connect()?;
-    s.set_read_timeout(Some(Duration::from_secs(6)))?;
+    s.set_read_timeout(Some(Duration::from_secs(11)))?;
     writeln!(s, "{}", serde_json::to_string(req)?)?;
     let mut line = String::new();
     BufReader::new(s).read_line(&mut line)?;
     match serde_json::from_str::<Reply>(&line).context("the daemon's answer isn't a reply")? {
         Reply::Lamp(l) => Ok(l),
         Reply::Error { error } => bail!(error),
+        Reply::Version { .. } => bail!("the daemon answered with its version"),
+    }
+}
+
+/// The running daemon's version, for `layover doctor`.
+fn daemon_version() -> Result<String> {
+    let mut s = connect()?;
+    s.set_read_timeout(Some(Duration::from_secs(11)))?;
+    writeln!(s, "{}", serde_json::to_string(&Request::Version)?)?;
+    let mut line = String::new();
+    BufReader::new(s).read_line(&mut line)?;
+    match serde_json::from_str::<Reply>(&line)? {
+        Reply::Version { version } => Ok(version),
+        _ => bail!("an older build"),
     }
 }
 
@@ -262,6 +323,12 @@ fn check() -> Result<i32> {
         Ok(c) => c,
         Err(e) => {
             println!("{}: {e:#}", path.display());
+            let (cfg, problems) = Config::load_or_salvage(&path);
+            println!("\nNot used, until you fix it:");
+            for p in problems {
+                println!("  {p}");
+            }
+            println!("The daemon runs on the rest: {}", cfg.summary());
             return Ok(1);
         }
     };
@@ -278,7 +345,7 @@ fn check() -> Result<i32> {
         println!("[saver] {e}");
         return Ok(1);
     }
-    for n in cfg.notes() {
+    for n in cfg.notes().into_iter().chain(layover_hacks::unknown_ids(&cfg.saver)) {
         println!("note: {n}");
     }
     let loose = cfg.loosened();
@@ -332,7 +399,11 @@ fn rotation_cmd(rest: &[String]) -> Result<i32> {
 }
 
 fn saver_cmd(rest: &[String]) -> Result<i32> {
-    let cfg = load_config()?;
+    // A config broken while the daemon runs must not cost the saver.
+    let (cfg, problems) = Config::load_or_salvage(&paths::config_file());
+    for p in problems {
+        eprintln!("layover saver: config: {p}; that setting is not used");
+    }
     let mut ids = Vec::new();
     let mut run_for = None;
     let mut it = rest.iter();
@@ -348,6 +419,7 @@ fn saver_cmd(rest: &[String]) -> Result<i32> {
     }
     let hacks = if ids.is_empty() {
         layover_hacks::run_order(&cfg.saver)
+            .or_else(|_| layover_hacks::run_order(&Default::default()))
     } else {
         layover_hacks::rotation(&ids)
     }
@@ -468,6 +540,18 @@ fn wear_cmd(rest: &[String]) -> Result<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_command_refuses_what_it_does_not_take() {
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(check_args("now", &args(&[])).is_ok());
+        assert!(check_args("now", &args(&["please"])).is_err());
+        assert!(check_args("toggle", &args(&["--center"])).is_ok());
+        assert!(check_args("toggle", &args(&["--centre"])).is_err());
+        assert!(check_args("hold", &args(&["-15m"])).is_ok());
+        assert!(check_args("hold", &args(&["1h", "2h"])).is_err());
+        assert!(check_args("wear", &args(&["starfield", "--minutes", "1"])).is_ok());
+    }
 
     #[test]
     fn the_tooltip_is_escaped_markup_with_the_state_in_bold() {

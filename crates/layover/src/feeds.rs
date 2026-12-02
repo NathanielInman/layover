@@ -15,6 +15,9 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
+/// How often a feed that has never printed a lamp is started.
+const TRIES: u32 = 6;
+
 /// Start every configured feed whose command is installed.
 pub fn start(cfg: &Feeds, tx: &Sender<Msg>) {
     let mut reading = Vec::new();
@@ -66,6 +69,10 @@ fn spawn(feed: Feed, path: PathBuf, args: Vec<String>, tx: Sender<Msg>) {
     let name = format!("feed-{}", feed.key());
     let _ = std::thread::Builder::new().name(name).spawn(move || {
         let mut backoff = 2u64;
+        // Names like `yard` and `rh` are other programs on other desks: one
+        // that has never printed a lamp is given up on.
+        let mut lit = false;
+        let mut tries = 0;
         loop {
             let started = Instant::now();
             let mut cmd = Command::new(&path);
@@ -83,6 +90,7 @@ fn spawn(feed: Feed, path: PathBuf, args: Vec<String>, tx: Sender<Msg>) {
                         for line in BufReader::new(out).lines() {
                             let Ok(line) = line else { break };
                             let Some(lamp) = parse_lamp(&line) else { continue };
+                            lit = true;
                             if tx.send(Msg::Feed(feed, Some(lamp))).is_err() {
                                 let _ = child.kill();
                                 let _ = child.wait();
@@ -96,6 +104,15 @@ fn spawn(feed: Feed, path: PathBuf, args: Vec<String>, tx: Sender<Msg>) {
                 Err(e) => log(&format!("feed {}: can't run {}: {e}", feed.key(), path.display())),
             }
             if tx.send(Msg::Feed(feed, None)).is_err() {
+                return;
+            }
+            tries += 1;
+            if !lit && tries >= TRIES {
+                log(&format!(
+                    "feed {}: {} has printed no lamp; not starting it again",
+                    feed.key(),
+                    path.display()
+                ));
                 return;
             }
             if started.elapsed() > Duration::from_secs(60) {

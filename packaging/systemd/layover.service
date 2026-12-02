@@ -3,6 +3,8 @@
 #
 #   systemctl --user enable --now layover.service
 #
+# After an upgrade, `systemctl --user restart layover.service`.
+#
 # For a ~/.local/bin install, copy it to ~/.config/systemd/user/ and set
 # ExecStart=%h/.local/bin/layover daemon.
 

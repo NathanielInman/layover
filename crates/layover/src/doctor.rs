@@ -53,7 +53,7 @@ fn config(checks: &mut Vec<Check>) -> Config {
         Ok(c) => c,
         Err(e) => {
             checks.push(Check::fail("config", format!("{}: {e:#}", tilde(&path))));
-            return Config::default();
+            return Config::load_or_salvage(&path).0;
         }
     };
     checks.push(if path.exists() {
@@ -63,6 +63,9 @@ fn config(checks: &mut Vec<Check>) -> Config {
     });
     if let Err(e) = layover_hacks::run_order(&cfg.saver) {
         checks.push(Check::fail("hacks", format!("[saver] {e}")));
+    }
+    for u in layover_hacks::unknown_ids(&cfg.saver) {
+        checks.push(Check::info("hacks", u));
     }
     checks.push(pictures(&cfg.saver));
     match cfg.loosened().len() {
@@ -142,6 +145,20 @@ fn daemon() -> Vec<Check> {
             "not running (`systemctl --user start layover.service`, or `layover daemon`)",
         ),
     });
+    if alive.is_ok() {
+        let running = crate::daemon_version();
+        out.push(match running {
+            Ok(v) if v == crate::VERSION => Check::ok("version", v),
+            Ok(v) => Check::fail(
+                "version",
+                format!("the daemon is {v} and this is {}: restart the daemon", crate::VERSION),
+            ),
+            Err(_) => Check::fail(
+                "version",
+                format!("the daemon is an older build than {}: restart the daemon", crate::VERSION),
+            ),
+        });
+    }
     let state = std::process::Command::new("systemctl")
         .args(["--user", "is-active", "layover.service"])
         .output()
@@ -208,7 +225,7 @@ pub fn checks() -> Vec<Check> {
     let cfg = config(&mut out);
     out.extend(daemon());
     match globals() {
-        Ok(g) => out.extend(doctor::compositor(&g, &cfg)),
+        Ok(g) => out.extend(doctor::compositor(&g, &cfg, crate::looker::hyprland_here())),
         Err(e) => out.push(Check::fail("Wayland", format!("{e:#}"))),
     }
     out.push(match layover_hacks::gpu::Gpu::headless() {
@@ -219,11 +236,23 @@ pub fn checks() -> Vec<Check> {
     if cfg.holds.inhibitors {
         out.push(match crate::daemon::hyprland_request("j/clients") {
             Some(_) => Check::ok("Hyprland IPC", "idle inhibitors are read from its clients"),
-            None => Check::info("Hyprland IPC", "not found; apps' idle inhibitors are not seen"),
+            None if crate::looker::hyprland_here() => {
+                Check::fail("Hyprland IPC", "its socket is there but doesn't answer")
+            }
+            None => Check::info("Hyprland IPC", "not Hyprland; the compositor counts inhibitors"),
         });
     }
     let prog = cfg.line.lock_command.first().map(String::as_str).unwrap_or("");
-    out.push(doctor::lock(&cfg, crate::feeds::resolve(prog)));
+    out.push(doctor::lock(&cfg, crate::feeds::resolve(prog), doctor::hyprlock_config()));
+    out.push(match crate::logind::check() {
+        Ok(()) if !cfg.line.lock_before_sleep => {
+            Check::info("logind", "answers; line.lock_before_sleep is off")
+        }
+        Ok(()) => Check::ok("logind", "locks before sleep and on `loginctl lock-session`"),
+        Err(e) => {
+            Check::info("logind", format!("no answer, so nothing locks before sleep ({e:#})"))
+        }
+    });
     for (key, cmd) in
         [("dark_command", &cfg.line.dark_command), ("wake_command", &cfg.line.wake_command)]
     {
@@ -234,22 +263,34 @@ pub fn checks() -> Vec<Check> {
         }
     }
     out.push(feeds(&cfg));
-    match layover_core::waybar::config_path() {
+    out.push(match layover_core::waybar::config_path() {
         Some(p) => {
-            let text = std::fs::read_to_string(&p).unwrap_or_default();
-            let has = doctor::module_in(&text);
-            out.push(Check::new(
-                if has { doctor::Status::Ok } else { doctor::Status::Fail },
-                "waybar config",
-                format!(
-                    "{}: {}",
-                    tilde(&p),
-                    if has { "has `layover bar`" } else { "no module runs `layover bar`" }
-                ),
-            ));
+            // The module may sit in a file the config includes.
+            let has = p
+                .parent()
+                .and_then(|d| std::fs::read_dir(d).ok())
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter(|e| e.path().is_file())
+                .map(|e| e.path())
+                .chain([p.clone()])
+                .filter_map(|f| std::fs::read_to_string(f).ok())
+                .any(|text| doctor::module_in(&text));
+            if has {
+                Check::ok("waybar config", format!("{}: has `layover bar`", tilde(&p)))
+            } else {
+                Check::info(
+                    "waybar config",
+                    format!(
+                        "no module next to {} runs `layover bar`, so there is no lamp",
+                        tilde(&p)
+                    ),
+                )
+            }
         }
-        None => out.push(Check::info("waybar config", "not found")),
-    }
+        None => Check::info("waybar config", "not found"),
+    });
     out.push(match bar_anchor::compositor() {
         Some(wm) => {
             Check::ok("compositor", format!("{wm}: the drawer opens from the clicked moon"))

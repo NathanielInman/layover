@@ -4,22 +4,27 @@
 //! what happens when belong in the model, with a test.
 
 use crate::log::log;
+use crate::looker::{self, Look};
 use crate::wayland::{self, Screens};
 use anyhow::{Context, Result, bail};
 use layover_core::board::{BoardEvent, HackView};
 use layover_core::config::{Config, Weight};
 use layover_core::config_edit;
 use layover_core::feeds::{self, Desk, Feed, LampLine, LineUpdate, Reading};
-use layover_core::holds::{self, HoldSnapshot};
+use layover_core::holds::HoldSnapshot;
 use layover_core::lamp::Lamp;
 use layover_core::paths;
 use layover_core::protocol::{Reply, Request};
-use layover_core::state::{Effect, Event, Model, Station};
+use layover_core::state::{Effect, Event, Model, Phase, Station};
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::CommandExt;
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::AtomicU32;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
@@ -29,9 +34,9 @@ pub enum Msg {
     IdleProbe,
     Resumed,
     WaylandGone(String),
-    Note(String),
     Request(Request, Sender<Reply>),
-    Watch(Sender<String>),
+    /// A lamp subscriber, with an id for when it goes.
+    Watch(u64, Sender<String>),
     /// A drawer subscribed, with an id for when it goes.
     Board(u64, Sender<String>),
     /// A drawer's socket closed.
@@ -45,11 +50,32 @@ pub enum Msg {
     /// A tool's lamp line, or None when its feed ended.
     Feed(Feed, Option<LampLine>),
     /// The saver subscribed to the line.
-    LineWatch(Sender<String>),
+    LineWatch(u64, Sender<String>),
+    /// A lamp or line subscriber's socket closed.
+    SubscriberGone(u64),
     /// Audition started (true) or its connection closed (false).
     Audition(bool),
     /// Whether the picture folder has pictures, from the thread that looks.
     Pictures(bool),
+    /// What the looker read, for what and when it was asked.
+    Looked {
+        generation: u64,
+        look: Look,
+        holds: Option<HoldSnapshot>,
+        locked: bool,
+    },
+    /// The lock came up, failed (and why), or ended because someone unlocked.
+    LockUp,
+    LockFailed(String),
+    Unlocked,
+    /// logind asked for the lock (`loginctl lock-session`).
+    LockAsked,
+    /// The machine is going to sleep, and waits for an answer.
+    Sleep(Sender<()>),
+    /// An output appeared.
+    OutputAdded,
+    /// The compositor refused to change an output's power.
+    PowerFailed,
 }
 
 const TICK: Duration = Duration::from_secs(5);
@@ -61,6 +87,12 @@ const HOLDS_EVERY: Duration = Duration::from_secs(30);
 const PICTURES_EVERY: Duration = Duration::from_secs(300);
 const PICTURES_RETRY: Duration = Duration::from_secs(30);
 
+/// How long a saver told to stop gets before it is killed.
+const STOP_WAIT: Duration = Duration::from_secs(3);
+
+/// A subscriber that doesn't read for this long is dropped.
+const WRITE_WAIT: Duration = Duration::from_secs(5);
+
 /// The exit status when another daemon holds the socket (EX_TEMPFAIL).
 pub const ALREADY_RUNNING: i32 = 75;
 
@@ -68,10 +100,26 @@ struct Daemon {
     cfg: Config,
     model: Model,
     screens: Screens,
-    started: Instant,
+    /// Seconds since boot when the daemon started, suspend included.
+    started: u64,
+    exe: SelfExe,
+    /// Asks the looker what holds the line.
+    ask: Sender<(u64, Look)>,
+    /// Goes up whenever input comes back: answers from before are stale.
+    generation: u64,
+    /// A board look is on its way.
+    board_look: bool,
+    /// The lock program this daemon started, while it runs (0: none).
+    lock_pid: Arc<AtomicU32>,
+    /// The sleep waiting for the lock.
+    sleeping: Option<Sender<()>>,
     saver_pid: Option<u32>,
+    /// When a saver told to stop is killed.
+    stop_by: Option<Instant>,
+    /// A saver was asked for while the last one was still stopping.
+    start_wanted: bool,
     retry_at: Option<u64>,
-    watchers: Vec<Sender<String>>,
+    watchers: Vec<(u64, Sender<String>)>,
     last_lamp: Option<Lamp>,
     tx: Sender<Msg>,
     warned_no_power: bool,
@@ -103,14 +151,70 @@ struct Daemon {
     readings: BTreeMap<Feed, Reading>,
     desk: Desk,
     /// Savers subscribed to the line, and the last update they got.
-    line_watchers: Vec<Sender<String>>,
+    line_watchers: Vec<(u64, Sender<String>)>,
     last_line: String,
 }
 
-pub fn run(cfg: Config) -> Result<()> {
+/// Seconds since boot, suspend included, so a time kept through a sleep
+/// still tells the hour it happened.
+fn boot_secs() -> u64 {
+    // SAFETY: clock_gettime writes only into our own struct.
+    unsafe {
+        let mut ts: libc::timespec = std::mem::zeroed();
+        libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut ts);
+        ts.tv_sec as u64
+    }
+}
+
+/// This program, as it was when it started. An upgrade replaces the file
+/// under a running daemon; what it starts must still be there, and be the
+/// same build.
+struct SelfExe {
+    path: PathBuf,
+    id: Option<(u64, u64)>,
+}
+
+impl SelfExe {
+    fn new() -> Result<SelfExe> {
+        let path = std::env::current_exe().context("finding my own binary")?;
+        let id = std::fs::metadata(&path).ok().map(|m| (m.dev(), m.ino()));
+        Ok(SelfExe { path, id })
+    }
+
+    /// The binary to run: the file, or the running image when the file has
+    /// been replaced.
+    fn program(&self) -> PathBuf {
+        let now = std::fs::metadata(&self.path).ok().map(|m| (m.dev(), m.ino()));
+        if now.is_some() && now == self.id { self.path.clone() } else { "/proc/self/exe".into() }
+    }
+
+    fn command(&self) -> Command {
+        let mut c = Command::new(self.program());
+        c.arg0("layover");
+        c
+    }
+
+    /// `layover-board` next to this binary, else by name.
+    fn board(&self) -> PathBuf {
+        self.path
+            .parent()
+            .map(|d| d.join("layover-board"))
+            .filter(|p| p.exists())
+            .unwrap_or_else(|| "layover-board".into())
+    }
+}
+
+/// Runs the daemon. `problems` is what was wrong with the config, when only
+/// part of it could be used.
+pub fn run(cfg: Config, problems: Vec<String>) -> Result<()> {
     let socket = paths::socket();
     if let Some(dir) = socket.parent() {
-        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)
+            .with_context(|| format!("creating {}", dir.display()))?;
     }
     if UnixStream::connect(&socket).is_ok() {
         // 75: one daemon is running, so this is not a failure to restart.
@@ -124,11 +228,18 @@ pub fn run(cfg: Config) -> Result<()> {
     let (tx, rx) = mpsc::channel();
     let (screens, offer) = wayland::start(&cfg, tx.clone())?;
 
-    log(&format!("started: {}", cfg.summary()));
-    if !offer.input_idle {
-        log(
+    log(&format!("started: {} · {}", crate::VERSION, cfg.summary()));
+    for p in &problems {
+        log(&format!("config: {p}; that setting is not used"));
+    }
+    match offer.idle {
+        wayland::Idle::Input => {}
+        wayland::Idle::OldProtocol => log(
             "the compositor has ext-idle-notify version 1 only: every idle inhibitor holds the line, holds.ignore can't apply",
-        );
+        ),
+        wayland::Idle::NoHyprland => log(
+            "no Hyprland socket to read idle inhibitors from: every idle inhibitor holds the line, holds.ignore can't apply",
+        ),
     }
     if !offer.output_power {
         if cfg.line.dark_command.is_empty() {
@@ -148,6 +259,12 @@ pub fn run(cfg: Config) -> Result<()> {
 
     spawn_listener(listener, tx.clone());
     crate::feeds::start(&cfg.feeds, &tx);
+    crate::logind::start(&cfg, tx.clone());
+    let lock_pid = Arc::new(AtomicU32::new(0));
+    let ask = looker::start(&cfg, lock_pid.clone(), tx.clone());
+    for u in layover_hacks::unknown_ids(&cfg.saver) {
+        log(&format!("note: {u}"));
+    }
     let rotation =
         layover_hacks::run_order_with(&cfg.saver, false).map_err(|e| anyhow::anyhow!(e))?;
     let pictures_cfg = std::sync::Arc::new(std::sync::Mutex::new(cfg.saver.clone()));
@@ -160,8 +277,16 @@ pub fn run(cfg: Config) -> Result<()> {
         model: Model::new(&cfg),
         cfg,
         screens,
-        started: Instant::now(),
+        started: boot_secs(),
+        exe: SelfExe::new()?,
+        ask,
+        generation: 0,
+        board_look: false,
+        lock_pid,
+        sleeping: None,
         saver_pid: None,
+        stop_by: None,
+        start_wanted: false,
         retry_at: None,
         watchers: Vec::new(),
         last_lamp: None,
@@ -186,12 +311,78 @@ pub fn run(cfg: Config) -> Result<()> {
         line_watchers: Vec::new(),
         last_line: String::new(),
     };
+    if let Some(first) = problems.first() {
+        let more = match problems.len() {
+            1 => String::new(),
+            n => format!(" (and {} more)", n - 1),
+        };
+        d.model.set_trouble(
+            "config",
+            Some(format!(
+                "Part of layover.toml is not used: {first}{more}. `layover check` lists it."
+            )),
+        );
+    }
+    if offer.all_off {
+        log("the screens were off when Layover started");
+        d.step(Event::FoundDark);
+    }
+    d.look(Look::Lock);
     d.serve(rx)
 }
 
 impl Daemon {
     fn now(&self) -> u64 {
-        self.started.elapsed().as_secs()
+        boot_secs().saturating_sub(self.started)
+    }
+
+    /// Ask the looker; the answer comes back as [`Msg::Looked`].
+    fn look(&mut self, look: Look) {
+        if matches!(look, Look::Board) {
+            if self.board_look {
+                return;
+            }
+            self.board_look = true;
+        }
+        let _ = self.ask.send((self.generation, look));
+    }
+
+    fn looked(&mut self, fresh: bool, look: Look, holds: Option<HoldSnapshot>, locked: bool) {
+        let holds = holds.map(|mut h| {
+            h.on_air = self.desk.on_air;
+            h.meeting_soon = self.desk.meeting_soon;
+            h
+        });
+        match (look, holds) {
+            (Look::Station(station), Some(holds)) if fresh => {
+                log(&format!("idle: {station:?} reached{}", describe_holds(&holds, locked)));
+                self.step(Event::Reached { station, holds, locked });
+            }
+            (Look::Retry, Some(holds)) if fresh => self.step(Event::Retry { holds, locked }),
+            (Look::Board, Some(holds)) => {
+                self.board_look = false;
+                self.holds_read = Some(Instant::now());
+                self.step(Event::Holds { holds });
+                self.step(Event::LockSeen { locked });
+            }
+            (Look::Lock, _) => self.step(Event::LockSeen { locked }),
+            (Look::Now(reply), _) => {
+                self.step(Event::LockSeen { locked });
+                self.step(Event::Now);
+                let refused = match self.model.phase() {
+                    Phase::Saver => None,
+                    Phase::Dark => Some("the screens are off"),
+                    Phase::Active if self.model.locked() => Some("the session is locked"),
+                    Phase::Active => Some("the saver could not start (see the daemon log)"),
+                };
+                let _ = reply.send(match refused {
+                    None => Reply::Lamp(self.model.lamp()),
+                    Some(why) => Reply::Error { error: why.into() },
+                });
+            }
+            // Input came back since: what it was asked for is off.
+            _ => {}
+        }
     }
 
     fn serve(&mut self, rx: Receiver<Msg>) -> Result<()> {
@@ -209,14 +400,21 @@ impl Daemon {
                 if !self.boards_open.is_empty()
                     && self.holds_read.is_none_or(|t| t.elapsed() >= HOLDS_EVERY)
                 {
-                    self.refresh_holds();
+                    self.look(Look::Board);
                 }
                 if let Some(at) = self.retry_at
                     && self.now() >= at
                 {
                     self.retry_at = None;
-                    let (holds, locked) = self.read_holds();
-                    self.step(Event::Retry { holds, locked });
+                    self.look(Look::Retry);
+                }
+                if let Some(pid) = self.saver_pid
+                    && self.stop_by.is_some_and(|by| Instant::now() >= by)
+                {
+                    self.stop_by = None;
+                    log("the saver didn't stop when asked; killing it");
+                    // SAFETY: plain signal to our own child.
+                    unsafe { libc::kill(pid as i32, libc::SIGKILL) };
                 }
             }
             self.publish();
@@ -225,18 +423,46 @@ impl Daemon {
 
     fn handle(&mut self, msg: Msg) -> Result<()> {
         match msg {
-            Msg::Idled(station) => {
-                let (holds, locked) = self.read_holds();
-                log(&format!("idle: {station:?} reached{}", describe_holds(&holds, locked)));
-                self.step(Event::Reached { station, holds, locked });
+            Msg::Idled(station) => self.look(Look::Station(station)),
+            Msg::Looked { generation, look, holds, locked } => {
+                self.looked(generation == self.generation, look, holds, locked);
             }
-            Msg::Resumed => self.step(Event::Resumed),
+            Msg::Resumed => {
+                self.generation += 1;
+                self.step(Event::Resumed);
+                // Whoever came back may have unlocked the session since.
+                if self.model.locked() {
+                    self.look(Look::Lock);
+                }
+            }
+            Msg::LockUp => {
+                log("the session is locked");
+                self.step(Event::LockConfirmed);
+            }
+            Msg::LockFailed(why) => {
+                log(&format!("the lock failed: {why}"));
+                self.step(Event::LockFailed { why });
+            }
+            Msg::Unlocked => self.step(Event::LockSeen { locked: false }),
+            Msg::LockAsked => {
+                log("logind asked for the lock");
+                self.step(Event::LockAsked);
+            }
+            Msg::Sleep(done) => {
+                log("the machine is going to sleep");
+                self.sleeping = Some(done);
+                self.step(Event::Sleep);
+            }
+            Msg::OutputAdded => self.step(Event::OutputAdded),
+            Msg::PowerFailed => {
+                log("the compositor refused to change an output's power");
+                self.step(Event::OutputAdded);
+            }
             Msg::IdleProbe => {
                 let since = self.now().saturating_sub(crate::wayland::PROBE_SECS);
                 self.step(Event::Idle { since });
             }
             Msg::WaylandGone(e) => bail!("lost the Wayland connection: {e}"),
-            Msg::Note(n) => log(&n),
             Msg::Pictures(any) => {
                 if any != self.pictures {
                     log(if any {
@@ -249,6 +475,19 @@ impl Daemon {
                 }
             }
             Msg::Request(req, reply) => {
+                let req = match req {
+                    Request::Now => {
+                        log("asked: Now");
+                        self.look(Look::Now(reply));
+                        return Ok(());
+                    }
+                    Request::Version => {
+                        let version = crate::VERSION.to_string();
+                        let _ = reply.send(Reply::Version { version });
+                        return Ok(());
+                    }
+                    other => other,
+                };
                 let done = match &req {
                     Request::Rotation { hack, weight } => Some(self.set_weight(hack, *weight)),
                     Request::Next { hack } => Some(self.set_next(hack.as_deref())),
@@ -264,6 +503,8 @@ impl Daemon {
                 }
                 let event = match req {
                     Request::Status
+                    | Request::Version
+                    | Request::Now
                     | Request::Watch
                     | Request::Board
                     | Request::Line
@@ -272,15 +513,14 @@ impl Daemon {
                     Request::Hold { secs } => Some(Event::Hold { secs }),
                     Request::Extend { secs } => Some(Event::Extend { secs }),
                     Request::Release => Some(Event::Release),
-                    Request::Now => Some(Event::Now),
                     Request::Stop => Some(Event::Stop),
                     Request::Toggle { anchor } => {
-                        self.refresh_holds();
+                        self.look(Look::Board);
                         self.send_board(BoardEvent::Toggle { anchor });
                         None
                     }
                     Request::Show { anchor } => {
-                        self.refresh_holds();
+                        self.look(Look::Board);
                         self.send_board(BoardEvent::Show { anchor });
                         None
                     }
@@ -295,10 +535,14 @@ impl Daemon {
                 }
                 let _ = reply.send(Reply::Lamp(self.model.lamp()));
             }
-            Msg::Watch(sender) => {
+            Msg::Watch(id, sender) => {
                 if sender.send(self.model.lamp().to_line()).is_ok() {
-                    self.watchers.push(sender);
+                    self.watchers.push((id, sender));
                 }
+            }
+            Msg::SubscriberGone(id) => {
+                self.watchers.retain(|(w, _)| *w != id);
+                self.line_watchers.retain(|(w, _)| *w != id);
             }
             Msg::Board(id, sender) => {
                 let snap = self.snapshot_line();
@@ -317,7 +561,7 @@ impl Daemon {
             Msg::BoardVisible(id, open) => {
                 if open {
                     self.boards_open.insert(id);
-                    self.refresh_holds();
+                    self.look(Look::Board);
                 } else {
                     self.boards_open.remove(&id);
                 }
@@ -345,9 +589,9 @@ impl Daemon {
                 log(if on { "audition started" } else { "audition ended" });
                 self.step(Event::Audition { on });
             }
-            Msg::LineWatch(sender) => {
+            Msg::LineWatch(id, sender) => {
                 if sender.send(self.line_update()).is_ok() {
-                    self.line_watchers.push(sender);
+                    self.line_watchers.push((id, sender));
                 }
             }
             Msg::SaverExited { pid, status } => {
@@ -356,8 +600,13 @@ impl Daemon {
                     if let Some(t) = self.saver_started.take() {
                         self.finish_run(t.elapsed().as_secs_f32());
                     }
+                    self.stop_by = None;
                     log(&format!("saver exited: {status}"));
-                    self.step(Event::SaverExited);
+                    if std::mem::take(&mut self.start_wanted) {
+                        self.start_saver();
+                    } else {
+                        self.step(Event::SaverExited);
+                    }
                 }
             }
         }
@@ -461,17 +710,16 @@ impl Daemon {
         Ok(())
     }
 
-    /// Reads what holds the line for an open drawer, at most every 30s.
-    fn refresh_holds(&mut self) {
-        let (holds, _) = self.read_holds();
-        self.holds_read = Some(Instant::now());
-        self.step(Event::Holds { holds });
-    }
-
     fn step(&mut self, event: Event) {
         let now = self.now();
         for effect in self.model.step(now, event) {
             self.apply(effect);
+        }
+        // The lock is up, failed, or was never wanted: the sleep may go on.
+        if !self.model.locking()
+            && let Some(done) = self.sleeping.take()
+        {
+            let _ = done.send(());
         }
     }
 
@@ -479,14 +727,16 @@ impl Daemon {
         match effect {
             Effect::StartSaver => self.start_saver(),
             Effect::StopSaver => {
+                self.start_wanted = false;
                 if let Some(pid) = self.saver_pid {
                     // SAFETY: plain signal to our own child.
                     unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+                    self.stop_by.get_or_insert_with(|| Instant::now() + STOP_WAIT);
                 }
             }
             Effect::Lock => {
                 log("locking");
-                spawn_detached(&self.cfg.line.lock_command, "lock");
+                crate::locker::start(&self.cfg.line.lock_command, &self.lock_pid, &self.tx);
             }
             Effect::ScreensOff => {
                 log("screens off");
@@ -517,15 +767,13 @@ impl Daemon {
 
     fn start_saver(&mut self) {
         if self.saver_pid.is_some() {
+            // The last one is still stopping; its exit starts the next.
+            self.start_wanted = true;
             return;
         }
-        let exe = match std::env::current_exe() {
-            Ok(e) => e,
-            Err(e) => return log(&format!("can't find my own binary to start the saver: {e}")),
-        };
         let (out, err) = crate::log::child_output();
         self.run = self.upcoming();
-        let mut cmd = Command::new(exe);
+        let mut cmd = self.exe.command();
         cmd.arg("saver").stdin(Stdio::null()).stdout(out).stderr(err);
         for h in &self.run {
             cmd.args(["--hack", h.id]);
@@ -559,29 +807,6 @@ impl Daemon {
         }
     }
 
-    fn read_holds(&self) -> (HoldSnapshot, bool) {
-        let mut h = HoldSnapshot::default();
-        if self.cfg.holds.inhibitors
-            && let Some(json) = hyprland_request("j/clients")
-        {
-            match holds::inhibiting_classes(&json, &self.cfg.holds.ignore) {
-                Ok(c) => h.inhibitors = c,
-                Err(e) => log(&format!("reading Hyprland's clients: {e:#}")),
-            }
-        }
-        if let Some(json) = command_output("pactl", &["-f", "json", "list", "sink-inputs"]) {
-            h.audio = holds::audio_playing(&json).unwrap_or(false);
-        }
-        if self.cfg.holds.mic
-            && let Some(json) = command_output("pactl", &["-f", "json", "list", "source-outputs"])
-        {
-            h.mic = holds::mic_recording(&json).unwrap_or(false);
-        }
-        h.on_air = self.desk.on_air;
-        h.meeting_soon = self.desk.meeting_soon;
-        (h, lock_running(&self.cfg.line.lock_command))
-    }
-
     fn line_update(&self) -> String {
         let update =
             LineUpdate { rows: self.desk.rows.clone(), cheap: self.model.cheap().is_some() };
@@ -592,14 +817,14 @@ impl Daemon {
         if !self.line_watchers.is_empty() {
             let line = self.line_update();
             if line != self.last_line {
-                self.line_watchers.retain(|w| w.send(line.clone()).is_ok());
+                self.line_watchers.retain(|(_, w)| w.send(line.clone()).is_ok());
                 self.last_line = line;
             }
         }
         let lamp = self.model.lamp();
         if self.last_lamp.as_ref() != Some(&lamp) {
             let line = lamp.to_line();
-            self.watchers.retain(|w| w.send(line.clone()).is_ok());
+            self.watchers.retain(|(_, w)| w.send(line.clone()).is_ok());
             self.last_lamp = Some(lamp);
         }
         if !self.boards.is_empty() {
@@ -658,18 +883,13 @@ impl Daemon {
         self.pending_board = Some(serde_json::to_string(&show).expect("an event is plain data"));
         if self.board_started.is_none_or(|t| t.elapsed() > Duration::from_secs(5)) {
             self.board_started = Some(Instant::now());
-            spawn_board();
+            spawn_board(self.exe.board());
         }
     }
 }
 
-/// Starts `layover-board`, preferring the one installed next to `layover`.
-fn spawn_board() {
-    let local = std::env::current_exe()
-        .ok()
-        .and_then(|e| e.parent().map(|d| d.join("layover-board")))
-        .filter(|p| p.exists());
-    let bin = local.map(|p| p.into_os_string()).unwrap_or_else(|| "layover-board".into());
+/// Starts `layover-board`.
+fn spawn_board(bin: PathBuf) {
     let mut cmd = Command::new(&bin);
     cmd.stdin(Stdio::null());
     if let Some(dir) = paths::board_log().parent() {
@@ -687,7 +907,7 @@ fn spawn_board() {
                 let _ = child.wait();
             });
         }
-        Err(e) => log(&format!("can't start {}: {e}", bin.to_string_lossy())),
+        Err(e) => log(&format!("can't start {}: {e}", bin.display())),
     }
 }
 
@@ -714,11 +934,11 @@ fn describe_holds(h: &HoldSnapshot, locked: bool) -> String {
     if parts.is_empty() { String::new() } else { format!(" ({})", parts.join("; ")) }
 }
 
-/// Run a program and forget it: no death signal (a lock must outlive us)
-/// and its own session.
+/// Run a program and forget it, in its own session.
 fn spawn_detached(cmd: &[String], what: &str) {
     let Some((prog, args)) = cmd.split_first() else { return };
-    let mut c = Command::new(prog);
+    let path = crate::feeds::resolve(prog).unwrap_or_else(|| prog.into());
+    let mut c = Command::new(path);
     c.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     // SAFETY: setsid only.
     unsafe {
@@ -737,18 +957,30 @@ fn spawn_detached(cmd: &[String], what: &str) {
     }
 }
 
-/// Ask Hyprland's socket. None when not under Hyprland or it doesn't answer.
-pub(crate) fn hyprland_request(req: &str) -> Option<String> {
+/// Where Hyprland's request socket is, for a session it runs.
+pub(crate) fn hyprland_socket() -> Option<PathBuf> {
     let sig = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok()?;
     let runtime = std::env::var("XDG_RUNTIME_DIR").ok()?;
-    let path = std::path::Path::new(&runtime).join("hypr").join(sig).join(".socket.sock");
-    let mut s = UnixStream::connect(path).ok()?;
-    s.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
+    Some(std::path::Path::new(&runtime).join("hypr").join(sig).join(".socket.sock"))
+}
+
+/// Ask Hyprland's socket. None when not under Hyprland or it doesn't answer
+/// within 2 seconds.
+pub(crate) fn hyprland_request(req: &str) -> Option<String> {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut s = UnixStream::connect(hyprland_socket()?).ok()?;
     s.set_write_timeout(Some(Duration::from_secs(2))).ok()?;
     s.write_all(req.as_bytes()).ok()?;
-    let mut out = String::new();
-    s.read_to_string(&mut out).ok()?;
-    Some(out)
+    let mut out = Vec::new();
+    let mut buf = [0u8; 16 * 1024];
+    loop {
+        let left = deadline.checked_duration_since(Instant::now()).filter(|d| !d.is_zero())?;
+        s.set_read_timeout(Some(left)).ok()?;
+        match s.read(&mut buf).ok()? {
+            0 => return String::from_utf8(out).ok(),
+            n => out.extend_from_slice(&buf[..n]),
+        }
+    }
 }
 
 /// A program's stdout, or None if it is missing, fails or takes over 3 s.
@@ -761,15 +993,21 @@ pub(crate) fn command_output(prog: &str, args: &[&str]) -> Option<String> {
         .spawn()
         .ok()?;
     let mut stdout = child.stdout.take()?;
-    let reader = std::thread::spawn(move || {
+    // A descendant can keep stdout open after the program ends, so the
+    // reader is waited for no longer than the program.
+    let (tx, text) = mpsc::channel();
+    std::thread::spawn(move || {
         let mut s = String::new();
         let _ = stdout.read_to_string(&mut s);
-        s
+        let _ = tx.send(s);
     });
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
         match child.try_wait() {
-            Ok(Some(status)) if status.success() => return reader.join().ok(),
+            Ok(Some(status)) if status.success() => {
+                let left = deadline.saturating_duration_since(Instant::now());
+                return text.recv_timeout(left.max(Duration::from_millis(100))).ok();
+            }
             Ok(Some(_)) => return None,
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
             _ => {
@@ -781,17 +1019,6 @@ pub(crate) fn command_output(prog: &str, args: &[&str]) -> Option<String> {
     }
 }
 
-/// Whether the lock program is running, by process name.
-fn lock_running(lock_command: &[String]) -> bool {
-    let Some(prog) = lock_command.first() else { return false };
-    let name = std::path::Path::new(prog).file_name().and_then(|n| n.to_str()).unwrap_or(prog);
-    let comm: String = name.chars().take(15).collect();
-    let Ok(dir) = std::fs::read_dir("/proc") else { return false };
-    dir.flatten().any(|e| {
-        e.file_name().to_str().is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
-            && std::fs::read_to_string(e.path().join("comm")).is_ok_and(|c| c.trim_end() == comm)
-    })
-}
 /// Looks at the picture folder on a thread of its own: it may be a share,
 /// and a slow or absent one must never hold up the idle line.
 fn watch_pictures(
@@ -838,37 +1065,42 @@ fn serve_client(stream: UnixStream, tx: Sender<Msg>) -> Result<()> {
             }
         };
         if req == Request::Watch || req == Request::Board || req == Request::Line {
+            static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let (wtx, wrx) = mpsc::channel();
-            if req == Request::Watch {
-                tx.send(Msg::Watch(wtx))?;
-            } else if req == Request::Line {
-                tx.send(Msg::LineWatch(wtx))?;
-            } else {
-                // A subscriber that closed its socket must go at once: a
-                // toggle handed to it would be lost until a write failed.
-                static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-                let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                tx.send(Msg::Board(id, wtx))?;
-                // The drawer says when it opens and closes on the same
-                // socket: `{"visible":true}`.
-                let probe = BufReader::new(writer.try_clone()?);
-                let gone = tx.clone();
-                std::thread::spawn(move || {
-                    for line in probe.lines() {
-                        let Ok(line) = line else { break };
-                        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&line)
-                            && let Some(open) = v.get("visible").and_then(|o| o.as_bool())
-                        {
-                            let _ = gone.send(Msg::BoardVisible(id, open));
-                        }
+            let board = req == Request::Board;
+            tx.send(match req {
+                Request::Watch => Msg::Watch(id, wtx),
+                Request::Line => Msg::LineWatch(id, wtx),
+                _ => Msg::Board(id, wtx),
+            })?;
+            // A subscriber that closed its socket must go at once: a toggle
+            // handed to a drawer that left would be lost until a write
+            // failed, and a line that never changes is never written.
+            let probe = BufReader::new(writer.try_clone()?);
+            let gone = tx.clone();
+            std::thread::spawn(move || {
+                for line in probe.lines() {
+                    let Ok(line) = line else { break };
+                    // The drawer says when it opens and closes on the same
+                    // socket: `{"visible":true}`.
+                    if board
+                        && let Ok(v) = serde_json::from_str::<serde_json::Value>(&line)
+                        && let Some(open) = v.get("visible").and_then(|o| o.as_bool())
+                    {
+                        let _ = gone.send(Msg::BoardVisible(id, open));
                     }
-                    let _ = gone.send(Msg::BoardGone(id));
-                });
-            }
+                }
+                let _ = gone.send(if board { Msg::BoardGone(id) } else { Msg::SubscriberGone(id) });
+            });
+            writer.set_write_timeout(Some(WRITE_WAIT))?;
             for lamp in wrx {
-                writeln!(writer, "{lamp}")?;
-                writer.flush()?;
+                if writeln!(writer, "{lamp}").and_then(|()| writer.flush()).is_err() {
+                    break;
+                }
             }
+            // Ends the reader above too.
+            let _ = writer.shutdown(std::net::Shutdown::Both);
             return Ok(());
         }
         if req == Request::Audition {
@@ -882,7 +1114,7 @@ fn serve_client(stream: UnixStream, tx: Sender<Msg>) -> Result<()> {
         }
         let (rtx, rrx) = mpsc::channel();
         tx.send(Msg::Request(req, rtx))?;
-        let reply = rrx.recv_timeout(Duration::from_secs(5))?;
+        let reply = rrx.recv_timeout(Duration::from_secs(10))?;
         writeln!(writer, "{}", serde_json::to_string(&reply)?)?;
     }
     Ok(())

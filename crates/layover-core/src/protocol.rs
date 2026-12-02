@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 #[serde(tag = "cmd", rename_all = "lowercase")]
 pub enum Request {
     Status,
+    /// Which build the daemon is.
+    Version,
     /// Keep the connection open and send a lamp on every change.
     Watch,
     Hold {
@@ -64,6 +66,7 @@ pub enum Request {
 pub enum Reply {
     Lamp(Lamp),
     Error { error: String },
+    Version { version: String },
 }
 
 #[cfg(test)]
@@ -79,6 +82,10 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<Request>(r#"{"cmd":"hold","secs":3600}"#).unwrap(),
             Request::Hold { secs: 3600 }
+        );
+        assert_eq!(
+            serde_json::from_str::<Request>(r#"{"cmd":"version"}"#).unwrap(),
+            Request::Version
         );
         assert!(serde_json::from_str::<Request>(r#"{"cmd":"explode"}"#).is_err());
         assert_eq!(
@@ -110,6 +117,9 @@ mod tests {
         assert!(Lamp::off().text.is_empty(), "waybar hides the lamp while the daemon is off");
         let line = serde_json::to_string(&lamp).unwrap();
         assert_eq!(serde_json::from_str::<Reply>(&line).unwrap(), lamp);
+        let v = Reply::Version { version: "0.1.0".into() };
+        let line = serde_json::to_string(&v).unwrap();
+        assert_eq!(serde_json::from_str::<Reply>(&line).unwrap(), v);
         let err = Reply::Error { error: "no".into() };
         let line = serde_json::to_string(&err).unwrap();
         assert_eq!(serde_json::from_str::<Reply>(&line).unwrap(), err);
