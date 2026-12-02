@@ -168,7 +168,10 @@ antialiasing and optional glow over `shape(idx, t)`), and `mesh: Some(...)`
 also gets `hacks/mesh.wgsl` (procedural indexed primitives in `mesh.rs`, a
 `Depth32Float` depth buffer, isotropic perspective/orthographic cameras and
 instanced Blinn-Phong + rim lighting over `mesh_camera(t)` and
-`mesh_instance(draw, inst, t)`). A hack with `text_heavy: true` is Tier T: it
+`mesh_instance(draw, inst, t)`; a hack that defines
+`mesh_surface(in, cam, front_facing)` shades its own fragments instead, for
+procedural surfaces, and `mesh::sphere` builds a finer sphere for
+`MeshSource::Custom`). A hack with `text_heavy: true` is Tier T: it
 gets the Departure Board's dot font (`FONT`, with punctuation the board never
 shows and an original set of signal marks for rain from `RAIN_FIRST`) and
 `hacks/text.wgsl` (`txt_char` over Layover's own lines in

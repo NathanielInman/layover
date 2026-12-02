@@ -8,6 +8,12 @@
 //   fn mesh_instance(draw: u32, inst: u32, t: f32) -> MeshInstance
 //     Provides the model transform and material properties for draw `draw`, instance `inst`.
 //
+// A hack may also define
+//
+//   fn mesh_surface(in: MeshVsOut, cam: MeshCamera, front_facing: bool) -> vec4<f32>
+//     Shades each fragment itself (a procedural surface, a lit and a night side) in place of
+//     `mesh_fragment`, which it may still call with an edited `in` for the shared lighting.
+//
 // Each mesh pass clears the Depth32Float buffer to 1.0 and preserves the background painted by
 // `hack(p, t)` so procedural starfields, nebulae or gradients compose seamlessly behind 3D geometry.
 

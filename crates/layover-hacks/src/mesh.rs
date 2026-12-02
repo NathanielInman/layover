@@ -160,7 +160,10 @@ fn cube() -> MeshData {
     m
 }
 
-fn sphere(segs: u32, rings: u32) -> MeshData {
+/// UV sphere of radius 0.5 with `segs` segments around and `rings` bands
+/// pole to pole, for a `MeshSource::Custom` that needs a finer silhouette
+/// than `MeshSource::Sphere`.
+pub fn sphere(segs: u32, rings: u32) -> MeshData {
     let mut m = MeshData::default();
     let r = 0.5f32;
     let north = m.vertices.len() as u32;

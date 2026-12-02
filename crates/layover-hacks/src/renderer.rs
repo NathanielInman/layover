@@ -233,10 +233,21 @@ const MESH_MAIN: &str = r#"
 fn vs_mesh(v: MeshVertexIn, @builtin(instance_index) ii: u32) -> MeshVsOut {
     return mesh_vertex(v, mesh_camera(g.time), mesh_instance(mesh_draw_index(), ii, g.time));
 }
-
+"#;
+const MESH_FRAGMENT: &str = r#"
 @fragment
 fn fs_mesh(in: MeshVsOut, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
     return mesh_fragment(in, mesh_camera(g.time), front_facing);
+}
+"#;
+/// For a Tier M hack that defines its own `mesh_surface`: it shades every
+/// fragment itself (procedural surfaces, day and night sides) and may still
+/// call `mesh_fragment` for the shared lighting.
+const MESH_SURFACE_FRAGMENT: &str = r#"
+@fragment
+fn fs_mesh(in: MeshVsOut, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
+    let c = mesh_surface(in, mesh_camera(g.time), front_facing);
+    return vec4<f32>(clamp(c.rgb, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
 }
 "#;
 
@@ -1138,7 +1149,13 @@ impl Renderer {
             String::new()
         };
         let line_main = if hack.lines.is_some() { LINE_MAIN } else { "" };
-        let mesh_main = if hack.mesh.is_some() { MESH_MAIN } else { "" };
+        let mesh_main = match hack.mesh {
+            None => String::new(),
+            Some(_) if hack.source.contains("fn mesh_surface(") => {
+                format!("{MESH_MAIN}\n{MESH_SURFACE_FRAGMENT}")
+            }
+            Some(_) => format!("{MESH_MAIN}\n{MESH_FRAGMENT}"),
+        };
         let source = format!(
             "{PRELUDE}\n{raymarch}\n{board}\n{font}\n{text}\n{feedback}\n{particles}\n{lines}\n{mesh}\n{}\n{step_main}\n{HACK_MAIN}\n{line_main}\n{mesh_main}",
             hack.source
