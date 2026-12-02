@@ -164,10 +164,14 @@ fn eval_marble(
     let rake_y = (0.28 * w_ebru + 0.05 * w_agate) * sin(comb2_ph);
     let q2 = vec2<f32>(q1_eddy.x + rake_x, q1_eddy.y + rake_y);
 
-    // Folded agate/ebru strata + drifting suminagashi drop rings.
+    // Folded agate/ebru strata + drifting suminagashi drop rings. The strata
+    // are measured from the bath's own moving origin: from a fixed one they
+    // would climb without end, and fading between them and the rings would
+    // run through all of that in one change and flash.
+    let local = q2 + drift * base_scale;
     let strata_n = fbm_grad(q2 * 1.10 + vec2<f32>(t * 0.029, -t * 0.025) + vec2<f32>(g.seed * 9.1, 2.3)).x;
     let strata_amp = 0.42 * w_ebru + 0.60 * w_rings + 0.86 * w_agate;
-    let strata_val = q2.x * 0.58 + q2.y * 0.96 + strata_amp * (strata_n - 0.5);
+    let strata_val = local.x * 0.58 + local.y * 0.96 + strata_amp * (strata_n - 0.5);
     let ring_val = suminagashi_field(q2, t) * 2.65;
 
     let w_ring_mix = 0.82 * w_rings;
