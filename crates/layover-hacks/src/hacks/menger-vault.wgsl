@@ -54,6 +54,23 @@ fn bay_color(bay: f32) -> vec3<f32> {
     return mix(amber, plum, (f - 0.5) * 2.0);
 }
 
+// The same colors along the vault, easing from one bay's into the next.
+fn bay_tint(z: f32) -> vec3<f32> {
+    let k = floor(z / BAY_STEP);
+    return mix(bay_color(k), bay_color(k + 1.0), smoothstep(0.0, 1.0, z / BAY_STEP - k));
+}
+
+// How bright a lantern `u` bays ahead is: dark where it comes into the pair
+// (2 bays off) and where the camera passes it (0).
+fn bay_level(u: f32) -> f32 {
+    return smoothstep(0.0, 0.5, u) * (1.0 - smoothstep(1.3, 2.0, u));
+}
+
+// 0 while a lantern is the far, filling light and 1 once it is the near one.
+fn bay_near(u: f32) -> f32 {
+    return 1.0 - smoothstep(0.75, 1.25, u);
+}
+
 // Soft volumetric glow of a bay lantern along ray (ro, rd), occluded at `hit_d`.
 fn lantern_glow(ro: vec3<f32>, rd: vec3<f32>, lpos: vec3<f32>, hit_d: f32, lcol: vec3<f32>) -> vec3<f32> {
     let oc = lpos - ro;
@@ -89,15 +106,23 @@ fn hack(p: vec2<f32>, t: f32) -> vec3<f32> {
     let max_d = 12.0;
     let h = rm_march(ro, rd, t, max_d, 56, 0.78);
 
-    // Two adjacent world-anchored bay lanterns ahead of/around the camera: seamless lighting.
+    // The two bay lanterns ahead of the camera. Every term below depends on
+    // how many bays ahead a lantern is (`u0` runs 1 to 0, `u1` 2 to 1), not on
+    // which of the two it is, so nothing steps when the camera passes one and
+    // the next takes its place: the far one has faded in by then, and the
+    // passed one out.
     let bay0 = floor(z / BAY_STEP) + 1.0;
     let bay1 = bay0 + 1.0;
+    let u0 = bay0 - z / BAY_STEP;
+    let u1 = u0 + 1.0;
     let lpos0 = bay_lantern(bay0, t);
     let lpos1 = bay_lantern(bay1, t);
     let lcol0 = bay_color(bay0);
     let lcol1 = bay_color(bay1);
-    let p0 = 0.72 + 0.28 * sin(t * 0.65 + bay0 * 1.9);
-    let p1 = 0.72 + 0.28 * sin(t * 0.65 + bay1 * 1.9);
+    let p0 = bay_level(u0) * (0.72 + 0.28 * sin(t * 0.65 + bay0 * 1.9));
+    let p1 = bay_level(u1) * (0.72 + 0.28 * sin(t * 0.65 + bay1 * 1.9));
+    let near0 = bay_near(u0);
+    let near1 = bay_near(u1);
 
     var col = bg;
     if (h.hit) {
@@ -105,21 +130,23 @@ fn hack(p: vec2<f32>, t: f32) -> vec3<f32> {
         let n = rm_normal(hp, t, max(0.0015, 0.0012 * h.dist));
         let ao = rm_ao(hp, n, t);
 
-        // Primary light from bay0 (with soft shadow) + fill from bay1 (seamless across bays).
+        // The nearest lantern casts a soft shadow, which fades in as it
+        // becomes the nearest.
         let to0 = lpos0 - hp;
         let d0 = length(to0);
         let dir0 = to0 / max(d0, 1e-4);
         let att0 = p0 / (1.0 + d0 * d0 * 0.26);
-        let sh0 = rm_shadow(hp + n * 0.014, dir0, t, 0.03, min(d0, 4.5), 6.5);
+        let shadow0 = rm_shadow(hp + n * 0.014, dir0, t, 0.03, min(d0, 4.5), 6.5);
+        let sh0 = mix(1.0, shadow0, 1.0 - smoothstep(0.65, 1.0, u0));
         let diff0 = max(dot(n, dir0), 0.0);
-        let spec0 = pow(max(dot(n, normalize(dir0 - rd)), 0.0), 24.0) * 0.65;
+        let spec0 = pow(max(dot(n, normalize(dir0 - rd)), 0.0), 24.0) * mix(0.34, 0.65, near0);
 
         let to1 = lpos1 - hp;
         let d1 = length(to1);
         let dir1 = to1 / max(d1, 1e-4);
-        let att1 = p1 / (1.0 + d1 * d1 * 0.28);
+        let att1 = p1 / (1.0 + d1 * d1 * 0.26);
         let diff1 = max(dot(n, dir1), 0.0);
-        let spec1 = pow(max(dot(n, normalize(dir1 - rd)), 0.0), 24.0) * 0.45;
+        let spec1 = pow(max(dot(n, normalize(dir1 - rd)), 0.0), 24.0) * mix(0.34, 0.65, near1);
 
         let rim = fresnel(n, -rd, 2.6);
         let cam_atten = 0.25 / (1.0 + h.dist * h.dist * 0.55);
@@ -131,14 +158,14 @@ fn hack(p: vec2<f32>, t: f32) -> vec3<f32> {
         let fine_band = smoothstep(0.43, 0.55, max(min(rib2.x, rib2.y), min(rib2.y, rib2.z)));
 
         let stone = vec3<f32>(0.22, 0.34, 0.48);
-        let base = mix(stone, mix(lcol0, lcol1, 0.35), edge_band * 0.45);
+        let rim_tint = bay_tint(hp.z);
+        let base = mix(stone, mix(lcol1, lcol0, u0), edge_band * 0.45);
         let tracer = pow(0.5 + 0.5 * sin(q.z * 1.4 - t * 1.1 + rib1.x * 2.0), 3.0);
 
-        let direct0 = (base * (diff0 * 1.55 + 0.06) + lcol0 * spec0) * sh0 * att0;
-        let direct1 = (base * (diff1 * 1.15 + 0.04) + lcol1 * spec1) * att1 * 0.75;
-        let rim_tint = mix(lcol0, lcol1, smoothstep(0.0, BAY_STEP, hp.z - lpos0.z));
-        let rim_lit = rim_tint * rim * ao * (att0 * 0.85 + att1 * 0.55 + cam_atten);
-        let edge_lit = rim_tint * fine_band * tracer * ao * (0.34 * att0 + 0.22 * att1 + 0.14 * cam_atten);
+        let direct0 = (base * (diff0 * mix(0.86, 1.55, near0) + mix(0.03, 0.06, near0)) + lcol0 * spec0) * sh0 * att0;
+        let direct1 = (base * (diff1 * mix(0.86, 1.55, near1) + mix(0.03, 0.06, near1)) + lcol1 * spec1) * att1;
+        let rim_lit = rim_tint * rim * ao * (att0 * mix(0.55, 0.85, near0) + att1 * mix(0.55, 0.85, near1) + cam_atten);
+        let edge_lit = rim_tint * fine_band * tracer * ao * (mix(0.22, 0.34, near0) * att0 + mix(0.22, 0.34, near1) * att1 + 0.14 * cam_atten);
 
         col = (direct0 + direct1 + rim_lit + edge_lit) * (0.24 + 0.76 * ao);
         col = fog_exp(col, bg, h.dist, 0.036);
