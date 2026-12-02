@@ -29,6 +29,10 @@ mod imp {
         const NAME: &'static str = "LoRail";
         type Type = super::Rail;
         type ParentType = gtk::Widget;
+
+        fn class_init(klass: &mut Self::Class) {
+            klass.set_accessible_role(gtk::AccessibleRole::Img);
+        }
     }
 
     impl ObjectImpl for Rail {
@@ -53,7 +57,9 @@ mod imp {
             let fg = w.color();
             let rgba =
                 |a: f32| gtk::gdk::RGBA::new(fg.red(), fg.green(), fg.blue(), fg.alpha() * a);
-            let accent = accent_of(&w);
+            let accent = probe(&w, "rail-accent");
+            let dim = probe(&w, "rail-dim");
+            let hole = probe(&w, "rail-hole");
             let rail = self.rail.borrow().clone();
             let idle = self.idle.get();
             let ends: Vec<u64> = [rail.saver, rail.lock, rail.dark].into_iter().flatten().collect();
@@ -75,27 +81,11 @@ mod imp {
 
             // Stations: rings at their minute. Lock and dark at the same
             // minute share one.
-            let mut stops: Vec<(u64, &str)> = Vec::new();
-            if let Some(m) = rail.saver {
-                stops.push((m, "SAVER"));
-            }
-            match (rail.lock, rail.dark) {
-                (Some(l), Some(d)) if l == d => stops.push((d, "LOCK + SCREENS OFF")),
-                (l, d) => {
-                    if let Some(l) = l {
-                        stops.push((l, "LOCK"));
-                    }
-                    if let Some(d) = d {
-                        stops.push((d, "SCREENS OFF"));
-                    }
-                }
-            }
-            stops.sort();
-            let ring = rgba(0.55);
-            dot(snap, pad, &ring, 5.0);
+            let stops = stops(&rail);
+            dot(snap, pad, &dim, &hole, 5.0);
             for (m, _) in &stops {
                 let reached = idle >= *m && self.counting.get();
-                dot(snap, x_of(*m), if reached { &accent } else { &ring }, 7.0);
+                dot(snap, x_of(*m), if reached { &accent } else { &dim }, &hole, 7.0);
             }
 
             // The idle mark and its label above the track.
@@ -117,22 +107,16 @@ mod imp {
 
             // Labels under each stop: name, time, and how long until.
             let below = TRACK_Y + 14.0;
-            text(snap, &w, "0m", pad - 4.0, below + 13.0, Align::Start, width, &rgba(0.6), false);
+            text(snap, &w, "0m", pad - 4.0, below + 13.0, Align::Start, width, &dim, false);
             let n = stops.len();
             for (i, (m, name)) in stops.iter().enumerate() {
                 let x = x_of(*m);
                 let align = if i + 1 == n { Align::End } else { Align::Center };
                 let x = if i + 1 == n { width - pad + 4.0 } else { x };
-                text(snap, &w, name, x, below, align, width, &rgba(0.6), false);
+                text(snap, &w, name, x, below, align, width, &dim, false);
                 text(snap, &w, &mins(*m), x, below + 13.0, align, width, &fg, false);
-                let until = if self.counting.get() && idle < *m {
-                    format!("in {}", mins(*m - idle))
-                } else if idle >= *m && self.counting.get() {
-                    "now".into()
-                } else {
-                    "held".into()
-                };
-                text(snap, &w, &until, x, below + 26.0, align, width, &rgba(0.6), false);
+                let until = until(*m, idle, self.counting.get());
+                text(snap, &w, &until, x, below + 26.0, align, width, &dim, false);
             }
         }
     }
@@ -159,12 +143,69 @@ fn mins(m: u64) -> String {
     }
 }
 
-/// The accent: the color a child labelled `.rail-accent` would get.
-fn accent_of(w: &Rail) -> gtk::gdk::RGBA {
-    w.first_child().map(|c| c.color()).unwrap_or_else(|| w.color())
+/// The stations on the rail in order: lock and dark at the same minute
+/// share one.
+fn stops(rail: &RailMins) -> Vec<(u64, &'static str)> {
+    let mut stops = Vec::new();
+    if let Some(m) = rail.saver {
+        stops.push((m, "SAVER"));
+    }
+    match (rail.lock, rail.dark) {
+        (Some(l), Some(d)) if l == d => stops.push((d, "LOCK + SCREENS OFF")),
+        (l, d) => {
+            if let Some(l) = l {
+                stops.push((l, "LOCK"));
+            }
+            if let Some(d) = d {
+                stops.push((d, "SCREENS OFF"));
+            }
+        }
+    }
+    stops.sort();
+    stops
 }
 
-fn dot(snap: &gtk::Snapshot, x: f32, color: &gtk::gdk::RGBA, r: f32) {
+/// How long until the station at minute `m`.
+fn until(m: u64, idle: u64, counting: bool) -> String {
+    match (counting, idle < m) {
+        (true, true) => format!("in {}", mins(m - idle)),
+        (true, false) => "now".into(),
+        (false, _) => "held".into(),
+    }
+}
+
+/// The rail in words, for a screen reader.
+fn describe(rail: &RailMins, idle: u64, counting: bool) -> String {
+    let mut out = if idle > 0 { format!("Idle for {}. ", mins(idle)) } else { String::new() };
+    let stops = stops(rail);
+    if stops.is_empty() {
+        return out + "No station is on.";
+    }
+    let each: Vec<String> = stops
+        .iter()
+        .map(|(m, name)| {
+            let name = name.replace('+', "and").to_lowercase();
+            format!("{name} at {}, {}", mins(*m), until(*m, idle, counting))
+        })
+        .collect();
+    out.push_str(&each.join("; "));
+    out.push('.');
+    out
+}
+
+/// The color a child with this class gets from the stylesheet.
+fn probe(w: &Rail, class: &str) -> gtk::gdk::RGBA {
+    let mut c = w.first_child();
+    while let Some(child) = c {
+        if child.has_css_class(class) {
+            return child.color();
+        }
+        c = child.next_sibling();
+    }
+    w.color()
+}
+
+fn dot(snap: &gtk::Snapshot, x: f32, color: &gtk::gdk::RGBA, hole: &gtk::gdk::RGBA, r: f32) {
     let rect = Rect::new(x - r, TRACK_Y - r, 2.0 * r, 2.0 * r);
     snap.push_rounded_clip(&RoundedRect::from_rect(rect, r));
     snap.append_color(color, &rect);
@@ -179,7 +220,7 @@ fn dot(snap: &gtk::Snapshot, x: f32, color: &gtk::gdk::RGBA, r: f32) {
             Size::new(inner, inner),
             Size::new(inner, inner),
         ));
-        snap.append_color(&gtk::gdk::RGBA::new(0.12, 0.13, 0.14, 1.0), &ir);
+        snap.append_color(hole, &ir);
         snap.pop();
     }
 }
@@ -221,18 +262,48 @@ impl Rail {
     pub fn new(rail: &RailMins, idle: u64, counting: bool, held: bool) -> Rail {
         let r: Rail = glib::Object::new();
         r.add_css_class("rail");
-        // An empty child carries the accent color from CSS.
-        let probe = gtk::Label::new(None);
-        probe.add_css_class("rail-accent");
-        if held {
-            probe.add_css_class("held");
+        // Empty children carry the colors from CSS.
+        for class in ["rail-accent", "rail-dim", "rail-hole"] {
+            let probe = gtk::Label::new(None);
+            probe.add_css_class(class);
+            if held {
+                probe.add_css_class("held");
+            }
+            probe.set_visible(false);
+            probe.set_parent(&r);
         }
-        probe.set_visible(false);
-        probe.set_parent(&r);
+        r.update_property(&[
+            gtk::accessible::Property::Label("The idle line"),
+            gtk::accessible::Property::Description(&describe(rail, idle, counting)),
+        ]);
         *r.imp().rail.borrow_mut() = rail.clone();
         r.imp().idle.set(idle);
         r.imp().counting.set(counting);
         r.set_size_request(-1, HEIGHT);
         r
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_rail_in_words() {
+        let rail = RailMins { saver: Some(15), lock: Some(60), dark: Some(60) };
+        assert_eq!(
+            describe(&rail, 4, true),
+            "Idle for 4m. saver at 15m, in 11m; lock and screens off at 1h, in 56m."
+        );
+        assert_eq!(
+            describe(&rail, 0, false),
+            "saver at 15m, held; lock and screens off at 1h, held."
+        );
+        let apart = RailMins { saver: None, lock: Some(20), dark: Some(30) };
+        assert_eq!(
+            describe(&apart, 25, true),
+            "Idle for 25m. lock at 20m, now; screens off at 30m, in 5m."
+        );
+        assert_eq!(describe(&RailMins::default(), 0, true), "No station is on.");
     }
 }

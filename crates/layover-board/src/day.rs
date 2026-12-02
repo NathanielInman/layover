@@ -10,6 +10,8 @@ use layover_core::board::Day;
 use std::cell::RefCell;
 
 const HEIGHT: i32 = 22;
+/// The outline of a dark stretch.
+const EDGE: f32 = 1.5;
 
 mod imp {
     use super::*;
@@ -24,6 +26,10 @@ mod imp {
         const NAME: &'static str = "LoDayStrip";
         type Type = super::DayStrip;
         type ParentType = gtk::Widget;
+
+        fn class_init(klass: &mut Self::Class) {
+            klass.set_accessible_role(gtk::AccessibleRole::Img);
+        }
     }
 
     impl ObjectImpl for DayStrip {
@@ -62,10 +68,17 @@ mod imp {
             for s in &day.spans {
                 let x = s.from * width;
                 let span = ((s.to - s.from) * width).max(1.0);
-                snap.append_color(
-                    &color(&format!("day-{}", s.state)),
-                    &Rect::new(x, 0.0, span, height),
-                );
+                let rect = Rect::new(x, 0.0, span, height);
+                snap.append_color(&color(&format!("day-{}", s.state)), &rect);
+                if s.state == "dark" && span > 2.0 * EDGE {
+                    // Dark is the panel's own dark: an outline sets it apart.
+                    let edge = color("day-edge");
+                    snap.append_border(
+                        &RoundedRect::from_rect(rect, 0.0),
+                        &[EDGE; 4],
+                        &[edge, edge, edge, edge],
+                    );
+                }
             }
             if day.now > 0.0 {
                 let x = (day.now * width).min(width - 2.0);
@@ -86,14 +99,54 @@ impl DayStrip {
     pub fn new(day: &Day) -> DayStrip {
         let d: DayStrip = glib::Object::new();
         // Hidden children carry each state's color from the stylesheet.
-        for class in ["day-none", "day-armed", "day-held", "day-saver", "day-dark", "day-now"] {
+        for class in
+            ["day-none", "day-armed", "day-held", "day-saver", "day-dark", "day-edge", "day-now"]
+        {
             let probe = gtk::Label::new(None);
             probe.add_css_class(class);
             probe.set_visible(false);
             probe.set_parent(&d);
         }
+        d.update_property(&[
+            gtk::accessible::Property::Label("Today"),
+            gtk::accessible::Property::Description(&describe(day)),
+        ]);
         *d.imp().day.borrow_mut() = day.clone();
         d.set_size_request(-1, HEIGHT);
         d
+    }
+}
+
+/// The strip in words, for a screen reader: each stretch with its times.
+fn describe(day: &Day) -> String {
+    let at = |share: f32| {
+        let m = (share.clamp(0.0, 1.0) * 1440.0).round() as u32;
+        format!("{:02}:{:02}", m / 60, m % 60)
+    };
+    if day.spans.is_empty() {
+        return "Nothing recorded yet.".into();
+    }
+    let each: Vec<String> =
+        day.spans.iter().map(|s| format!("{} {} to {}", s.state, at(s.from), at(s.to))).collect();
+    format!("{}.", each.join(", "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use layover_core::board::DaySpan;
+
+    #[test]
+    fn the_day_in_words() {
+        let day = Day {
+            spans: vec![
+                DaySpan { from: 0.0, to: 0.25, state: "dark".into() },
+                DaySpan { from: 0.25, to: 0.5, state: "armed".into() },
+            ],
+            now: 0.5,
+            ..Default::default()
+        };
+        assert_eq!(describe(&day), "dark 00:00 to 06:00, armed 06:00 to 12:00.");
+        assert_eq!(describe(&Day::default()), "Nothing recorded yet.");
     }
 }
