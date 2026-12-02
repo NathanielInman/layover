@@ -537,13 +537,24 @@ Three tabs:
 - **Hacks**: a gallery of every hack. Each shows its picture from
   `layover thumbs` (its 4 second loop plays under the pointer), its family
   (Fields, 3D, Growth, Particles, Lines or Text, from what the renderer gives
-  it), passes or fails from `wear.json`, a star (twice a round) and a switch
-  (in the rotation). A search box (`/`) and chips filter it by name, in or
+  it), passes or fails from `wear.json` (or "stale, measure again" when the
+  row's `key` is not the hack's `wear_key` in the snapshot; an empty
+  `wear_key` means the daemon doesn't say, and the plain verdict shows), a
+  star (twice a round) and a switch (in the rotation). The controls show what
+  was asked at once; a refusal puts them back and shows the daemon's words.
+  Cards are updated in place, so focus and scroll stay. A search box (`/`) and chips filter it by name, in or
   out of the rotation, starred and family; Strips or List picks big pictures
-  or compact rows. Measure runs `layover wear` in the background; Audition
-  (`a`) closes the drawer and runs `layover audition`. The drawer
-  runs `layover thumbs` at low priority the first time the tab opens, and
-  pictures fill in as each hack is drawn. A click on a hack opens its sheet:
+  or compact rows. Measure runs `layover wear` in the background at low
+  priority, counts the hacks as they finish (3 of 62) and offers Cancel;
+  Audition (`a`) closes the drawer and runs `layover audition`. The drawer
+  runs `layover thumbs --gentle --first=<ids>` the first time the tab opens,
+  and never for the other tabs or the quick menu: at idle processor and disk
+  priority, pausing between hacks to leave the GPU room, what the drawer
+  shows first first. It stops when the saver, a preview or Audition takes
+  the screen (the next visit to the tab goes on from there) and ends with the
+  drawer. Pictures are decoded off the main thread and only a redrawn hack's
+  are loaded again; after a change of desktop the old pictures stay until
+  their new ones are drawn. A click, Enter or Space on a hack opens its sheet:
   the loop playing, frames at 0:30 and 2:30, what it looks like and whom it
   follows, Never, Sometimes or Often with how often that comes up, Audition
   from here, Preview
@@ -559,6 +570,21 @@ Three tabs:
   retry), the saver started, dismissed or ended, locked, screens off and on,
   holds and releases. A saver run says how long it ran and shows the hacks
   it showed, small.
+
+When the daemon's socket closes, an open drawer says so: the state reads Not
+running, what needs the daemon is disabled (Audition, Preview and Measure run
+without it), the hacks and the history it last knew stay to look at, and it
+recovers on its own. Requests and the subscription run on their own threads
+with timeouts, so a daemon that hangs never freezes the drawer. A refused
+request shows the daemon's error; Start, holds and Release from the quick menu
+close it only once the daemon took them.
+
+Everything works by keyboard and screen reader: each control has a name and
+says whether it is pressed, picked or on, a focused one shows an outline, and
+the rail and the day strip describe what they draw. Text keeps 4.5:1 on
+everything it sits on, with the built-in theme or any bar's: the drawer takes
+the bar's colors and moves a text or state color toward black or white only as
+far as that needs.
 
 Keys: `1` to `3` pick a tab, `n` starts the saver, `h` holds for an hour,
 `+` and `-` lengthen or shorten a hold by 15 minutes, `r` releases, `/`
