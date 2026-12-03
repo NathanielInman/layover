@@ -137,6 +137,9 @@ struct Daemon {
     pictures: bool,
     /// The `[saver]` the thread that looks works from.
     pictures_cfg: std::sync::Arc<std::sync::Mutex<layover_core::config::Saver>>,
+    /// Each hack's wear key under this config: a wear test of another shader,
+    /// renderer or care is stale.
+    wear_keys: BTreeMap<&'static str, String>,
     /// Where in the rotation the next run starts.
     next_at: usize,
     /// A hack you asked to start the next run.
@@ -273,7 +276,12 @@ pub fn run(cfg: Config, problems: Vec<String>) -> Result<()> {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or_default();
+    let wear_keys = layover_hacks::HACKS
+        .iter()
+        .map(|h| (h.id, layover_hacks::wear::key(h, &cfg.care)))
+        .collect();
     let mut d = Daemon {
+        wear_keys,
         model: Model::new(&cfg),
         cfg,
         screens,
@@ -856,7 +864,7 @@ impl Daemon {
                     credit,
                     weight: self.cfg.saver.weight(h.id),
                     kind: layover_hacks::kind(h).into(),
-                    wear_key: String::new(),
+                    wear_key: self.wear_keys.get(h.id).cloned().unwrap_or_default(),
                 }
             })
             .collect();
