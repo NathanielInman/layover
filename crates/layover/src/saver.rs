@@ -818,9 +818,23 @@ impl Saver {
     fn relayout(&mut self) {
         self.layout_canvas();
         let (canvas, size) = (self.canvas, self.offscreen_size());
+        let rects = self.rects();
         if let Some(r) = self.renderer.as_mut() {
             r.resize(canvas, size);
+            r.set_outputs(&rects);
         }
+    }
+
+    /// Each output's place on the canvas, for the limiter: no output may be
+    /// brighter than the cap because another is dark.
+    fn rects(&self) -> Vec<[f32; 4]> {
+        self.outs
+            .iter()
+            .map(|o| {
+                let [x, y, w, h] = o.logical;
+                [(x - self.origin[0]) as f32, (y - self.origin[1]) as f32, w as f32, h as f32]
+            })
+            .collect()
     }
 
     fn layout_canvas(&mut self) {
@@ -859,6 +873,7 @@ impl Saver {
             eprintln!("layover saver: drawing on {}", gpu.describe());
             let mut renderer = Renderer::new(&gpu.device, &gpu.queue, self.care.clone());
             renderer.resize(self.canvas, self.offscreen_size());
+            renderer.set_outputs(&self.rects());
             renderer.set_dim(if self.cheap { feeds::CHEAP_DIM } else { 1.0 });
             renderer.set_antialias(self.cfg.saver.antialias);
             // Picture hacks read `[saver.immich]` or `[saver] images` and
