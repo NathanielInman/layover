@@ -13,8 +13,8 @@ fn hack(p: vec2<f32>, t: f32) -> vec3<f32> {
     for (var i = 0; i < 44; i = i + 1) {
         let fi = f32(i) + g.seed * 13.0;
         let h = hash22(vec2<f32>(fi, fi * 1.7 + 3.0));
-        let v = (hash22(vec2<f32>(fi * 2.3, 9.1)) - 0.5) * vec2<f32>(0.02, 0.012);
-        let v2 = v + sign(v) * vec2<f32>(0.008, 0.004);
+        let v = (hash22(vec2<f32>(fi * 2.3, 9.1)) - 0.5) * vec2<f32>(0.026, 0.016);
+        let v2 = v + sign(v) * vec2<f32>(0.013, 0.007);
         let pos = vec2<f32>(
             fract(h.x + t * v2.x / (a + 0.6)) * (a + 0.6) - 0.3,
             fract(h.y + t * v2.y / 1.6) * 1.6 - 0.3,
@@ -25,7 +25,9 @@ fn hack(p: vec2<f32>, t: f32) -> vec3<f32> {
             continue;
         }
         let tint = tints[u32(hash11(fi * 7.7) * 4.0) % 4u];
-        var level = 0.16 + 0.09 * sin(t * 1.1 + fi * 3.0);
+        // Each lamp swells at its own rate: at one rate, two that overlap out
+        // of step add up to a steady light for as long as they do.
+        var level = 0.16 + 0.10 * sin(t * (0.8 + 0.7 * hash11(fi * 3.1)) + fi * 3.0);
         if (hash11(fi * 1.9) > 0.85) {
             level = level * select(0.15, 1.5, sin(t * 2.6 + fi) > 0.0);
         }
