@@ -178,10 +178,10 @@ pub(crate) struct Measure {
     total: usize,
 }
 
-/// Whether a line of `layover wear` says a hack is finished: its numbers,
-/// not indented ("starfield: average 4.1%, ...").
+/// Whether a line of `layover wear` finishes a hack: it prints a line per
+/// run, then one that names the hack's heat map, pass or fail.
 fn measured_one(line: &str) -> bool {
-    !line.starts_with(char::is_whitespace) && line.contains(": average ")
+    line.contains("heat map ")
 }
 
 pub struct Drawer {
@@ -1372,9 +1372,10 @@ mod tests {
     use layover_core::board::HackView;
 
     #[test]
-    fn a_hack_is_measured_when_its_numbers_come() {
-        assert!(measured_one("starfield: average 4.1%, longest lit dwell 2s, hottest area 9%"));
-        assert!(!measured_one("  passes \u{b7} heat map /x/starfield.png"));
+    fn a_hack_is_measured_when_its_heat_map_is_written() {
+        assert!(measured_one("  passes \u{b7} heat map /x/starfield.png"));
+        assert!(measured_one("  heat map /x/starfield.png"));
+        assert!(!measured_one("starfield: average 4.1%, longest lit dwell 2s, hottest area 9%"));
         assert!(!measured_one("  FAILS: starfield: average 40% is over 25%"));
         assert!(!measured_one(""));
     }
