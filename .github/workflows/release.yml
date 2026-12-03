@@ -1,0 +1,123 @@
+name: Release
+
+# A version tag builds and publishes; a run by hand builds the same archives
+# and publishes nothing.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+# Only the job that publishes may write.
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  PKG_CONFIG_PATH: /usr/local/lib/x86_64-linux-gnu/pkgconfig:/usr/local/lib/aarch64-linux-gnu/pkgconfig:/usr/local/lib/pkgconfig
+
+# Actions are pinned by commit: a tag can be moved, a commit can't.
+jobs:
+  # What ships is what is tagged, and passed everything main has to pass.
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: The tag is the version
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "error: the tag is $GITHUB_REF_NAME and Cargo.toml says $version" >&2
+            exit 1
+          fi
+      # CI has the wear test, which is too long to run again here (rule five:
+      # no hack ships without it).
+      - name: CI passed on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch main \
+            --commit "$GITHUB_SHA" --json conclusion -q '[.[] | select(.conclusion == "success")] | length')
+          if [ "$passed" = 0 ]; then
+            echo "error: CI has not passed on main at $GITHUB_SHA; wait for it, then run this again" >&2
+            exit 1
+          fi
+
+  build:
+    needs: check
+    name: build ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-gnu }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+      - name: Libraries
+        run: .github/scripts/gtk4-layer-shell.sh
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.target }} -p layover -p layover-board
+      # The archive must hold this commit's build, with every hack in it.
+      - name: It is this commit
+        run: |
+          bin=target/${{ matrix.target }}/release/layover
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          "$bin" --version | tee version.txt
+          grep -qxF "layover $version ($(git rev-parse --short=9 HEAD))" version.txt
+          "$bin" check
+          test "$("$bin" hacks | wc -l)" -eq "$(grep -c '^        id: "' crates/layover-hacks/src/lib.rs)"
+      - name: Package
+        run: |
+          mkdir dist
+          for b in layover layover-board; do cp "target/${{ matrix.target }}/release/$b" dist/; done
+          cp README.md LICENSE dist/
+          cp -r packaging/systemd packaging/examples dist/
+          tar -czf "layover-${{ matrix.target }}.tar.gz" -C dist .
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: layover-${{ matrix.target }}
+          path: layover-${{ matrix.target }}.tar.gz
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Checksums
+        run: |
+          cd artifacts
+          sha256sum layover-* > SHA256SUMS
+          cat SHA256SUMS
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" artifacts/* \
+            --title "Layover ${GITHUB_REF_NAME#v}" \
+            --generate-notes \
+            --verify-tag

@@ -16,7 +16,7 @@
 
 <p align="center">
   <a href="https://github.com/NathanielInman/layover/actions/workflows/ci.yml"><img src="https://github.com/NathanielInman/layover/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <img src="https://img.shields.io/badge/status-early%20(0.1)-ebcb8b" alt="Early, version 0.1">
+  <a href="https://github.com/NathanielInman/layover/releases/latest"><img src="https://img.shields.io/github/v/release/NathanielInman/layover?color=88c0d0&amp;label=release" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/burn--in-tested%20in%20CI-88c0d0" alt="Burn-in tested in CI">
   <img src="https://img.shields.io/badge/Arch%20%2B%20Hyprland%20first-Linux%20%C2%B7%20Wayland-a3be8c" alt="Arch and Hyprland first; Linux with Wayland">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-b48ead" alt="MIT license"></a>
@@ -28,8 +28,8 @@ dispatches your work, [Roundhouse](https://github.com/NathanielInman/roundhouse)
 says whether the machine is fit to run it, and Layover looks after the screen
 while you're away.
 
-Layover is early (0.1). It runs on Hyprland. sway and niri have the protocols
-it needs, but nobody has tested it there. `docs/design.md` is the spec.
+Layover is early. It runs on Hyprland. sway and niri have the protocols it
+needs, but nobody uses it there yet. `docs/design.md` is the spec.
 
 ## Why
 
@@ -114,6 +114,22 @@ and turns the holds and cheap mode off.
 
 ## Install
 
+The [releases](https://github.com/NathanielInman/layover/releases) have
+binaries for x86_64 and aarch64 Linux (glibc 2.39 or newer), with the unit and
+the examples beside them:
+
+```sh
+mkdir -p /tmp/layover && cd /tmp/layover
+curl -fLO https://github.com/NathanielInman/layover/releases/latest/download/layover-x86_64-unknown-linux-gnu.tar.gz
+curl -fLO https://github.com/NathanielInman/layover/releases/latest/download/SHA256SUMS
+sha256sum -c --ignore-missing SHA256SUMS
+tar -xzf layover-x86_64-unknown-linux-gnu.tar.gz
+install -Dm755 layover layover-board -t ~/.local/bin/
+```
+
+Or build it, which needs Rust and git (for the commit `layover --version`
+shows):
+
 ```sh
 cargo build --release --locked
 install -Dm755 target/release/layover target/release/layover-board -t ~/.local/bin/
@@ -125,15 +141,14 @@ GTK4 and `gtk4-layer-shell` (for the drawer) and a compositor with
 
 It locks with `hyprlock`, which needs its own config at
 `~/.config/hypr/hyprlock.conf`: without one it exits and nothing locks.
-Another locker goes in `lock_command`, for example `["swaylock"]`. Building
-also needs git, for the commit `layover --version` shows.
+Another locker goes in `lock_command`, for example `["swaylock"]`.
 
 Start the daemon with your session, in place of hypridle. It covers
 hypridle's idle timeouts, `lock-session` and locking before sleep. It doesn't
 read D-Bus idle inhibits (`org.freedesktop.ScreenSaver`) or `systemd-inhibit
 --what=idle`, so hold the line by hand for an app that uses only those. With
-systemd,
-copy `packaging/systemd/layover.service` to `~/.config/systemd/user/`, set
+systemd, copy `packaging/systemd/layover.service` (`systemd/layover.service`
+in a release) to `~/.config/systemd/user/`, set
 `ExecStart=%h/.local/bin/layover daemon`, and run
 `systemctl --user enable --now layover.service`. Or from Hyprland (0.55+,
 Lua config):
@@ -151,7 +166,7 @@ exits 1 when something is broken.
 
 ### Upgrading
 
-Build and install as above, then restart what was running:
+Install as above, then restart what was running:
 
 ```sh
 systemctl --user restart layover.service

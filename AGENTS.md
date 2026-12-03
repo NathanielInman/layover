@@ -61,6 +61,18 @@ available):
 Leave `layover bar` running (waybar does not auto-restart it); it reconnects
 to the restarted daemon on its own.
 
+## Releases
+
+A release is a tag of `main` whose CI is green, wear test included; the
+release workflow refuses any other commit.
+
+1. Bump `version` in the root `Cargo.toml` (`cargo update -w` for the lock),
+   commit it as `build: X.Y.Z`, push, and wait for CI.
+2. `gh workflow run release.yml` builds the archives without publishing.
+3. `git tag vX.Y.Z && git push origin vX.Y.Z` publishes them.
+4. Install the published archive on this desk (the README's steps, checksum
+   included), restart the service and check `layover doctor`.
+
 ## Rules
 
 - Rule one is not a style preference. A hack that fails the wear test does
