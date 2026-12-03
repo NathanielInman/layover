@@ -57,10 +57,12 @@ Usage:
                                  space pauses, Esc or a click ends it
   layover saver [--hack <id>]... [--for <duration>]
                                  show hacks now, without the daemon
-  layover wear [<id>...] [--minutes <n>] [--out <dir>]
-                                 run the wear test against your config and write heat maps
-  layover thumbs [<id>...] [--force]
-                                 draw the drawer's thumbnails (only stale ones unless --force)
+  layover wear [<id>...] [--minutes <n>] [--out <dir>] [--canvas <W>x<H>]
+                                 run the wear test against your config, on your desk or a
+                                 canvas of that size, and write heat maps
+  layover thumbs [<id>...] [--force] [--first=<id>,<id>] [--gentle]
+                                 draw the drawer's thumbnails (only stale ones unless --force),
+                                 some of them first, with a pause between
   layover --version
 
 The config is ~/.config/layover/layover.toml; `layover check` explains it.

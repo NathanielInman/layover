@@ -258,8 +258,10 @@ Each frame:
    (`lines`) draw their instanced SDF primitives into the offscreen texture
    with the same orbit offset (inside the hack pass, or after the mesh pass
    when combined with `mesh`).
-3. The limiter pass measures the average level on a sparse grid and eases a
-   gain toward `care.max_average`.
+3. The limiter pass measures the average level of every texel on each output,
+   after the hue turn, and takes the brightest output's: a gain that holds it
+   under `care.max_average` drops in the same frame and rises again over about
+   two seconds.
 4. A care pass per output samples that output's part of the texture (using
    lightweight FXAA when `saver.antialias` is on and the hack is not
    text-heavy) and applies, in order: hue turn (if the hack allows it), drive
