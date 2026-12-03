@@ -29,7 +29,7 @@ says whether the machine is fit to run it, and Layover looks after the screen
 while you're away.
 
 Layover is early. It runs on Hyprland. sway and niri have the protocols it
-needs, but nobody uses it there yet. `docs/design.md` is the spec.
+needs, and are untested beyond a headless sway. `docs/design.md` is the spec.
 
 ## Why
 
