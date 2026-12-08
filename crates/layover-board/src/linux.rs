@@ -1,26 +1,25 @@
-//! Startup: the shared look, the daemon subscription, and file watches that
-//! take Layover's config and wear numbers again when they change.
+//! Startup through bar-anchor's `boot`: the shared look, the daemon
+//! subscription (`link`) with the drawer's presence on the same socket, and
+//! watches that take Layover's config, wear numbers and thumbnails again
+//! when they change.
 
-use crate::drawer::{Drawer, Msg};
+use crate::drawer::{Board, Msg};
+use bar_anchor::boot;
+use bar_anchor::drawer::Presence;
+use bar_anchor::link;
+use gtk::glib;
 use gtk::prelude::*;
-use gtk::{gio, glib};
 use layover_core::board::BoardEvent;
 use layover_core::config::Config;
 use layover_core::paths;
 use layover_core::protocol::{Reply, Request};
-use std::cell::RefCell;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock, mpsc};
 use std::time::Duration;
 
 /// Layover's own widgets, over bar-anchor's shared look.
 const APP_CSS: &str = include_str!("style.css");
-
-thread_local! {
-    static WATCHES: RefCell<Vec<gio::FileMonitor>> = const { RefCell::new(Vec::new()) };
-}
 
 pub fn load_config() -> Config {
     Config::load(&paths::config_file()).unwrap_or_default()
@@ -31,92 +30,36 @@ pub fn apply_font(cfg: &Config) {
     bar_anchor::look::set_font(cfg.theme.font.as_deref());
 }
 
-fn watch(path: std::path::PathBuf, on_change: impl Fn() + 'static) {
-    let file = gio::File::for_path(&path);
-    if let Ok(m) = file.monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE) {
-        m.connect_changed(move |_, _, _, ev| {
-            if matches!(
-                ev,
-                gio::FileMonitorEvent::ChangesDoneHint
-                    | gio::FileMonitorEvent::Created
-                    | gio::FileMonitorEvent::Deleted
-            ) {
-                on_change();
-            }
-        });
-        WATCHES.with(|w| w.borrow_mut().push(m));
-    }
-}
-
 /// How long the daemon gets to take or answer a line.
 const ANSWER: Duration = Duration::from_secs(6);
 /// What the drawer says while there is no daemon.
 pub const NOT_RUNNING: &str = "Layover's daemon isn't running.";
 
-/// Where the drawer tells the daemon it opened or closed, while connected.
-static VISIBLE: Mutex<Option<mpsc::Sender<bool>>> = Mutex::new(None);
-/// Whether the drawer is open, for a daemon that connects later.
-static OPEN: AtomicBool = AtomicBool::new(false);
+/// The write half of the daemon subscription, while it is up: the daemon
+/// hears `{"visible":..}` on the socket the drawer subscribed on, so it
+/// reads the holds only while someone looks.
+static WRITER: Mutex<Option<UnixStream>> = Mutex::new(None);
 
-/// Tells the daemon the drawer opened or closed, so it reads the holds
-/// only while someone looks. Only hands it to the writer's thread.
-pub fn tell_visible(open: bool) {
-    OPEN.store(open, Ordering::SeqCst);
-    if let Ok(v) = VISIBLE.lock()
-        && let Some(tx) = v.as_ref()
+/// Subscribes to the daemon, as `link::connect_unix` does, and keeps a
+/// write half for the drawer's presence.
+fn subscribe() -> std::io::Result<Box<dyn BufRead + Send>> {
+    let mut s = UnixStream::connect(paths::socket())?;
+    s.set_write_timeout(Some(ANSWER))?;
+    writeln!(s, "{}", serde_json::to_string(&Request::Board)?)?;
+    let w = s.try_clone()?;
+    if let Ok(mut slot) = WRITER.lock() {
+        *slot = Some(w);
+    }
+    Ok(Box::new(BufReader::new(s)))
+}
+
+/// Tells the daemon whether the drawer is open, on `Presence`'s thread.
+fn tell_visible(open: bool) {
+    let Ok(mut slot) = WRITER.lock() else { return };
+    if let Some(s) = slot.as_mut()
+        && writeln!(s, "{{\"visible\":{open}}}").is_err()
     {
-        let _ = tx.send(open);
-    }
-}
-
-/// Writes `{"visible":..}` lines on a connection's own thread.
-fn write_visible(mut s: UnixStream) {
-    let (tx, rx) = mpsc::channel();
-    if let Ok(mut v) = VISIBLE.lock() {
-        *v = Some(tx);
-    }
-    std::thread::spawn(move || {
-        if OPEN.load(Ordering::SeqCst) && writeln!(s, "{{\"visible\":true}}").is_err() {
-            return;
-        }
-        while let Ok(open) = rx.recv() {
-            if writeln!(s, "{{\"visible\":{open}}}").is_err() {
-                return;
-            }
-        }
-    });
-}
-
-/// Keeps a subscription to the daemon open, reconnecting forever, and says
-/// when it ends.
-fn connection(tx: async_channel::Sender<Msg>) {
-    loop {
-        if let Ok(mut s) = UnixStream::connect(paths::socket())
-            && s.set_write_timeout(Some(ANSWER)).is_ok()
-            && writeln!(s, "{{\"cmd\":\"board\"}}").is_ok()
-        {
-            if let Ok(w) = s.try_clone() {
-                write_visible(w);
-            }
-            for line in BufReader::new(s).lines() {
-                let Ok(line) = line else { break };
-                match serde_json::from_str::<BoardEvent>(&line) {
-                    Ok(ev) => {
-                        if tx.send_blocking(Msg::Event(ev)).is_err() {
-                            return;
-                        }
-                    }
-                    Err(e) => eprintln!("layover-board: not an event: {e}"),
-                }
-            }
-            if let Ok(mut v) = VISIBLE.lock() {
-                *v = None;
-            }
-            if tx.send_blocking(Msg::Disconnected).is_err() {
-                return;
-            }
-        }
-        std::thread::sleep(Duration::from_millis(800));
+        *slot = None;
     }
 }
 
@@ -168,73 +111,67 @@ pub fn request(req: Request) -> async_channel::Receiver<Result<(), String>> {
 }
 
 pub fn main() -> glib::ExitCode {
-    if std::env::args().any(|a| a == "--version" || a == "-V") {
-        println!("layover-board {}", env!("CARGO_PKG_VERSION"));
+    if boot::version_flag("layover-board", env!("CARGO_PKG_VERSION")) {
         return glib::ExitCode::SUCCESS;
     }
-    let app = gtk::Application::builder()
-        .application_id("io.github.nathanielinman.Layover")
-        // The daemon decides when a drawer starts; a second one (a dev build)
-        // must not hand itself to the first over D-Bus.
-        .flags(gio::ApplicationFlags::NON_UNIQUE)
-        .build();
+    let app = boot::application("io.github.nathanielinman.Layover");
     // `--shot <png> <snapshot.json> [now|hacks|hacks-list|sheet:<id>|history|menu]`:
-    // draws the panel for
-    // a saved snapshot into a PNG and exits, without a layer surface.
+    // draws the panel for a saved snapshot into a PNG and exits, without a
+    // layer surface.
     let args: Vec<String> = std::env::args().collect();
     let shot = args.iter().position(|a| a == "--shot").map(|i| args[i + 1..].to_vec());
-    let built = std::rc::Rc::new(std::cell::Cell::new(false));
-    app.connect_activate(move |app| {
-        if built.replace(true) {
-            return;
-        }
-        if shot.is_none() && !gtk4_layer_shell::is_supported() {
+    boot::on_activate_once(&app, move |app| {
+        if shot.is_none() && !bar_anchor::drawer::layer_shell_available() {
             eprintln!("layover-board: this compositor does not support wlr-layer-shell");
         }
         let (tx, rx) = async_channel::unbounded::<Msg>();
-        // One drawer open at a time across the apps: another app's drawer
-        // opening closes this one.
-        let drawers = {
-            let tx = tx.clone();
-            bar_anchor::drawers::listen("layover", move || {
-                let _ = tx.send_blocking(Msg::OtherDrawerOpened);
-            })
-            .inspect_err(|e| eprintln!("layover-board: {e}"))
-            .ok()
-        };
-        let drawer = Drawer::new(app, tx.clone(), shot.is_none());
-        bar_anchor::look::install(&drawer.window, "layover", APP_CSS, Some(paths::style_file()));
-        apply_font(&drawer.cfg.borrow());
+        let board = Board::new(app, tx.clone(), shot.is_none());
+        bar_anchor::look::install(board.window(), "layover", APP_CSS, Some(paths::style_file()));
+        apply_font(&board.cfg.borrow());
         if let Some(a) = &shot {
             let out = a.first().cloned().unwrap_or_else(|| "layover-board.png".into());
             let snap = a
                 .get(1)
                 .and_then(|f| std::fs::read_to_string(f).ok())
                 .and_then(|t| serde_json::from_str(&t).ok());
-            drawer.shoot(out, snap, a.get(2).cloned(), app.clone());
+            board.shoot(out.into(), snap, a.get(2).cloned(), app.clone());
             return;
         }
-        for path in [paths::config_file(), paths::wear_cache()] {
-            let tx = tx.clone();
-            watch(path, move || {
-                let _ = tx.send_blocking(Msg::Reload);
-            });
-        }
+        // One drawer open at a time across the apps: another app's drawer
+        // opening closes this one.
+        let drawers = boot::join_drawers("layover", &tx, || Msg::OtherDrawerOpened);
         {
+            let (drawer, app) = (board.drawer.clone(), app.clone());
+            boot::on_terminate(move || drawer.quit(&app));
+        }
+        board.drawer.set_presence(Presence::new(tell_visible));
+        let reload = {
+            let tx = tx.clone();
+            boot::watch_files([paths::config_file(), paths::wear_cache()], move || {
+                let _ = tx.send_blocking(Msg::Reload);
+            })
+        };
+        let thumbs = {
             let tx = tx.clone();
             let index = layover_core::thumbs::ThumbIndex::path(&paths::thumbs_dir());
-            watch(index, move || {
+            boot::watch_files([index], move || {
                 let _ = tx.send_blocking(Msg::ThumbsChanged);
-            });
-        }
-        std::mem::forget(app.hold());
-        std::thread::spawn(move || connection(tx));
-        glib::spawn_future_local(async move {
-            let _drawers = drawers;
-            while let Ok(msg) = rx.recv().await {
-                drawer.handle(msg);
-            }
-        });
+            })
+        };
+        link::follow(
+            "layover-board",
+            subscribe,
+            |line| serde_json::from_str::<BoardEvent>(line).ok(),
+            move |l| {
+                if matches!(l, link::Link::Down)
+                    && let Ok(mut slot) = WRITER.lock()
+                {
+                    *slot = None;
+                }
+                tx.send_blocking(Msg::Link(l)).is_ok()
+            },
+        );
+        boot::run_loop(rx, (drawers, reload, thumbs), move |msg| board.handle(msg));
     });
     app.run_with_args::<&str>(&[])
 }

@@ -511,7 +511,8 @@ saver now (`n`), Audition hacks (`a`), Open the drawer (`o`) and Release
 `layover toggle` asks the compositor where the click was while the cursor
 is still on the moon and sends the anchor; the drawer covers the monitor
 with a transparent overlay surface, places the panel next to the bar at the
-click (`bar_anchor::place`) and springs it open from there. Under sway
+click (`bar_anchor::place`) and unfolds it from there, coming from the
+bar's side (`bar_anchor::drawer`). Under sway
 and niri the anchor comes from waybar's config, as in Tannoy; elsewhere, or
 with `--center`, it opens centered. It has the look every drawer of the
 suite shares (`bar_anchor::look`): the shared palette and stylesheet, then
@@ -524,7 +525,8 @@ monitor, and it still lands where it was aimed (`bar_anchor::outside`). The
 surface takes the pointer on the panel only; while the drawer is open Hyprland
 binds the mouse buttons to a non-consuming event, which reports presses
 elsewhere, and closing gives up the keyboard and the pointer before the close
-animation. A press on the moon closes the drawer, and the toggle the bar then
+animation. Quitting (SIGTERM or SIGINT) gives them back too. A press on
+the moon closes the drawer, and the toggle the bar then
 sends for that press is dropped unless it asks for the other of the drawer and
 the quick menu. Without Hyprland's Lua config (0.55) the surface takes the
 pointer everywhere: a click on its own monitor closes it and is spent.

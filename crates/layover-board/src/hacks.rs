@@ -6,7 +6,7 @@
 //! The gallery and the open sheet are built once and then updated in place:
 //! a star or a switch must not lose focus or decode a picture again.
 
-use crate::drawer::{Drawer, Msg, clear, label, name, set_picked, wrapped};
+use crate::drawer::{Board, Msg, clear, label, name, set_picked, wrapped};
 use crate::job::{Job, Pace};
 use crate::thumbs::{self, Plays};
 use gtk::glib;
@@ -183,7 +183,7 @@ fn badge_of(s: &Snapshot, h: &HackView) -> Option<&'static str> {
     }
 }
 
-impl Drawer {
+impl Board {
     /// Width of a card's picture: the panel less its padding and the
     /// card's.
     fn picture_width(&self) -> f64 {
@@ -315,7 +315,7 @@ impl Drawer {
         search.connect_stop_search(move |e| {
             e.set_text("");
             if let Some(d) = w.upgrade() {
-                GtkWindowExt::set_focus(&d.window, None::<&gtk::Widget>);
+                GtkWindowExt::set_focus(d.window(), None::<&gtk::Widget>);
             }
         });
         bar.append(&search);
@@ -480,7 +480,7 @@ impl Drawer {
             filter.keeps(h) && (query.is_empty() || h.name.to_lowercase().contains(&query))
         };
         let items = ui.items.borrow();
-        let focus = GtkWindowExt::focus(&self.window);
+        let focus = GtkWindowExt::focus(self.window());
         let mut lost = None;
         for (i, (item, h)) in items.iter().zip(&s.hacks).enumerate() {
             self.sync_item(item, s, h);

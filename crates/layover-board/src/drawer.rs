@@ -6,13 +6,11 @@ use crate::job::{Job, Outcome, Pace};
 use crate::linux::{NOT_RUNNING, load_config};
 use crate::thumbs::Plays;
 use bar_anchor::Anchor;
-use bar_anchor::motion::{Motion, Spring};
-use bar_anchor::outside::Outside;
-use bar_anchor::stage::Stage;
+use bar_anchor::drawer::{Close, Drawer, Options, ToggleAction};
+use bar_anchor::link::Link;
 use bar_anchor::widgets::{Status, set_status};
 use gtk::prelude::*;
 use gtk::{gdk, glib};
-use gtk4_layer_shell::{Edge as LsEdge, Layer, LayerShell};
 use layover_core::board::{BoardEvent, Snapshot};
 use layover_core::config::Config;
 use layover_core::lamp::{Lamp, MOON};
@@ -28,11 +26,10 @@ use std::time::Duration;
 pub enum Msg {
     /// Another app's drawer opened: close this one.
     OtherDrawerOpened,
-    Event(BoardEvent),
+    /// The daemon's subscription: up, an event, or down.
+    Link(Link<BoardEvent>),
     /// The config or the wear cache changed.
     Reload,
-    /// The daemon's socket closed.
-    Disconnected,
     /// A line of `layover wear`'s output.
     MeasureLine(String),
     /// `layover wear` ended.
@@ -64,7 +61,7 @@ impl Tab {
 }
 
 /// What a quick menu item does.
-type MenuAction = Box<dyn Fn(&Rc<Drawer>)>;
+type MenuAction = Box<dyn Fn(&Rc<Board>)>;
 
 /// The quick menu's width.
 const MENU_WIDTH: f64 = 300.0;
@@ -98,14 +95,6 @@ pub(crate) fn clear(b: &gtk::Box) {
     while let Some(c) = b.first_child() {
         b.remove(&c);
     }
-}
-
-fn find_monitor(name: &str) -> Option<gdk::Monitor> {
-    let display = gdk::Display::default()?;
-    let list = display.monitors();
-    (0..list.n_items())
-        .filter_map(|i| list.item(i).and_downcast::<gdk::Monitor>())
-        .find(|m| m.connector().is_some_and(|c| c == name))
 }
 
 /// `layover` next to `layover-board`, else on PATH.
@@ -197,15 +186,11 @@ fn measured_one(line: &str) -> bool {
     line.contains("heat map ")
 }
 
-pub struct Drawer {
-    pub(crate) window: gtk::ApplicationWindow,
-    /// Closes the drawer on an outside press, which still lands. Only a
-    /// layer surface has one.
-    outside: Option<Rc<Outside>>,
+pub struct Board {
+    /// The window, its placement, motion and click-outside watch, and the
+    /// rules for opening and closing.
+    pub(crate) drawer: Rc<Drawer>,
     pub(crate) tx: async_channel::Sender<Msg>,
-    stage: Stage,
-    spring: Spring,
-    visible: Cell<bool>,
     pub(crate) snap: RefCell<Option<Snapshot>>,
     pub(crate) cfg: RefCell<Config>,
     tab: Cell<Tab>,
@@ -247,22 +232,9 @@ pub struct Drawer {
     chrome: Vec<gtk::Widget>,
 }
 
-impl Drawer {
-    pub fn new(app: &gtk::Application, tx: async_channel::Sender<Msg>, layer: bool) -> Rc<Drawer> {
+impl Board {
+    pub fn new(app: &gtk::Application, tx: async_channel::Sender<Msg>, layer: bool) -> Rc<Board> {
         let cfg = load_config();
-        let window = gtk::ApplicationWindow::new(app);
-        window.set_decorated(false);
-        window.set_title(Some("Layover"));
-        if layer {
-            window.init_layer_shell();
-            window.set_layer(Layer::Overlay);
-            window.set_namespace(Some("layover"));
-            for e in [LsEdge::Top, LsEdge::Bottom, LsEdge::Left, LsEdge::Right] {
-                window.set_anchor(e, true);
-            }
-            window.set_exclusive_zone(0);
-        }
-
         let lamp = glyph(MOON, &["lamp", "idle"]);
         lamp.set_valign(gtk::Align::Center);
         let brand = label("LAYOVER", &["brand"]);
@@ -325,18 +297,20 @@ impl Drawer {
         panel.append(&scroll);
         panel.append(&foot);
 
-        let spring = Spring::new(&panel, Motion::PANEL);
-        let stage = Stage::new(&spring, cfg.drawer.width, cfg.drawer.max_height, cfg.drawer.gap);
-        window.set_child(Some(&stage));
+        let mut options = Options::new("layover", "Layover");
+        // A screenshot draws into a plain window with room for the panel,
+        // and leaves the other drawers alone.
+        options.layer &= layer;
+        options.join_drawers = layer;
+        options.plain_size = (cfg.drawer.width as i32 + 48, 980);
+        options.width = cfg.drawer.width;
+        options.max_height = cfg.drawer.max_height;
+        options.gap = cfg.drawer.gap;
+        let drawer = Drawer::new(app, &panel, options);
 
-        let outside = layer.then(|| Outside::new(&window, "layover"));
-        let d = Rc::new(Drawer {
-            window,
-            outside,
+        let d = Rc::new(Board {
+            drawer,
             tx,
-            stage,
-            spring,
-            visible: Cell::new(false),
             snap: RefCell::new(None),
             cfg: RefCell::new(cfg),
             tab: Cell::new(Tab::Now),
@@ -371,30 +345,11 @@ impl Drawer {
         d
     }
 
+    pub fn window(&self) -> &gtk::ApplicationWindow {
+        self.drawer.window()
+    }
+
     fn connect(self: &Rc<Self>) {
-        let w = Rc::downgrade(self);
-        self.stage.connect_outside(move || {
-            if let Some(d) = w.upgrade() {
-                d.hide();
-            }
-        });
-        if let Some(outside) = &self.outside {
-            let w = Rc::downgrade(self);
-            outside.connect(move || {
-                if let Some(d) = w.upgrade() {
-                    d.hide();
-                }
-            });
-        }
-        let w = Rc::downgrade(self);
-        self.stage.connect_placed(move |(x, y)| {
-            if let Some(d) = w.upgrade() {
-                d.spring.set_origin(x, y);
-                if let Some(o) = &d.outside {
-                    o.placed(d.stage.rect());
-                }
-            }
-        });
         for (tab, b) in &self.tabs {
             let w = Rc::downgrade(self);
             let tab = *tab;
@@ -410,7 +365,7 @@ impl Drawer {
             let Some(d) = w.upgrade() else { return glib::Propagation::Proceed };
             d.key(key)
         });
-        self.window.add_controller(keys);
+        self.window().add_controller(keys);
         // Another desktop shape makes every picture stale: draw them again
         // the next time the gallery is up.
         if let Some(display) = gdk::Display::default() {
@@ -425,47 +380,44 @@ impl Drawer {
 
     pub fn handle(self: &Rc<Self>, msg: Msg) {
         match msg {
-            Msg::OtherDrawerOpened => self.hide(),
-            Msg::Event(BoardEvent::Snapshot { snapshot }) => {
+            Msg::OtherDrawerOpened => {
+                self.drawer.close(Close::OtherDrawer);
+            }
+            // A daemon that just came back thinks the drawer is closed.
+            Msg::Link(Link::Up) => self.drawer.reconnected(),
+            Msg::Link(Link::Event(BoardEvent::Snapshot { snapshot })) => {
                 if !self.online.replace(true) {
                     self.drop_notice();
                 }
                 self.yield_thumbs(&snapshot);
                 *self.snap.borrow_mut() = Some(*snapshot);
-                if self.visible.get() {
+                if self.drawer.is_open() {
                     self.render();
                 }
             }
-            Msg::Disconnected => {
+            Msg::Link(Link::Down) => {
                 self.online.set(false);
                 self.drop_notice();
-                if self.visible.get() {
+                if self.drawer.is_open() {
                     self.render();
                 }
             }
-            Msg::Event(BoardEvent::Show { anchor }) => self.show(anchor),
-            Msg::Event(BoardEvent::Toggle { anchor }) => {
-                if self.visible.get() && !self.menu.get() {
-                    self.hide();
-                } else if !(self.swallow_toggle() && !self.menu.get()) {
-                    self.show(anchor);
-                }
+            Msg::Link(Link::Event(BoardEvent::Show { anchor })) => self.show(anchor),
+            // The drawer and the quick menu are two views of one panel.
+            Msg::Link(Link::Event(BoardEvent::Toggle { anchor })) => {
+                self.toggle(!self.menu.get(), anchor, false)
             }
-            Msg::Event(BoardEvent::Menu { anchor }) => {
-                if self.visible.get() && self.menu.get() {
-                    self.hide();
-                } else if !(self.swallow_toggle() && self.menu.get()) {
-                    self.show_menu(anchor);
-                }
+            Msg::Link(Link::Event(BoardEvent::Menu { anchor })) => {
+                self.toggle(self.menu.get(), anchor, true)
             }
-            Msg::Event(BoardEvent::Hide) => self.hide(),
+            Msg::Link(Link::Event(BoardEvent::Hide)) => self.hide(),
             Msg::Reload => {
                 let cfg = load_config();
                 crate::linux::apply_font(&cfg);
-                self.stage.set_geometry(cfg.drawer.width, cfg.drawer.max_height, cfg.drawer.gap);
+                self.drawer.set_geometry(cfg.drawer.width, cfg.drawer.max_height, cfg.drawer.gap);
                 *self.cfg.borrow_mut() = cfg;
                 *self.wear.borrow_mut() = WearCache::load(&paths::wear_cache());
-                if self.visible.get() {
+                if self.drawer.is_open() {
                     self.render();
                 }
             }
@@ -492,7 +444,7 @@ impl Drawer {
                     ),
                 }
                 self.sync_measure();
-                if self.visible.get() {
+                if self.drawer.is_open() {
                     self.render();
                 }
             }
@@ -528,7 +480,7 @@ impl Drawer {
     pub(crate) fn send_then(
         self: &Rc<Self>,
         req: Request,
-        done: impl FnOnce(&Rc<Drawer>, bool) + 'static,
+        done: impl FnOnce(&Rc<Board>, bool) + 'static,
     ) {
         if !self.online.get() {
             self.flash(NOT_RUNNING.into(), true);
@@ -563,7 +515,7 @@ impl Drawer {
             id.remove();
         }
         // While hidden it waits: the time starts once it is seen.
-        if self.visible.get() {
+        if self.drawer.is_open() {
             self.time_notice(error);
         }
         self.render_notice();
@@ -617,7 +569,7 @@ impl Drawer {
     fn key(self: &Rc<Self>, key: gdk::Key) -> glib::Propagation {
         if self.menu.get() {
             match key {
-                gdk::Key::Escape => self.hide(),
+                gdk::Key::Escape => self.close(Close::Escape),
                 gdk::Key::n => self.start_now(),
                 gdk::Key::a => self.audition(None),
                 gdk::Key::o => self.show(None),
@@ -637,7 +589,7 @@ impl Drawer {
                     ui.search.grab_focus();
                 }
             }
-            gdk::Key::Escape => self.hide(),
+            gdk::Key::Escape => self.close(Close::Escape),
             gdk::Key::_1 => self.set_tab(Tab::Now),
             gdk::Key::_2 => self.set_tab(Tab::Hacks),
             gdk::Key::_3 => self.set_tab(Tab::History),
@@ -670,7 +622,7 @@ impl Drawer {
 
     /// Switches between the drawer and the quick menu.
     fn set_menu(self: &Rc<Self>, on: bool) {
-        if self.menu.replace(on) == on && self.visible.get() {
+        if self.menu.replace(on) == on && self.drawer.is_open() {
             return;
         }
         for w in &self.chrome {
@@ -678,53 +630,37 @@ impl Drawer {
         }
         let cfg = self.cfg.borrow();
         let width = if on { MENU_WIDTH } else { cfg.drawer.width };
-        self.stage.set_geometry(width, cfg.drawer.max_height, cfg.drawer.gap);
+        self.drawer.set_geometry(width, cfg.drawer.max_height, cfg.drawer.gap);
         self.rendered.borrow_mut().clear();
     }
 
     fn open(self: &Rc<Self>, anchor: Option<Anchor>) {
-        if let Some(o) = &self.outside {
-            o.opened();
-        }
-        if let Some(name) = anchor.as_ref().and_then(|a| a.monitor.clone())
-            && let Some(m) = find_monitor(&name)
-        {
-            self.window.set_monitor(Some(&m));
-        }
-        self.stage.set_anchor(anchor);
-        let was_visible = self.visible.replace(true);
-        self.render();
-        self.window.set_visible(true);
-        self.window.present();
-        if !was_visible {
-            bar_anchor::drawers::opened("layover");
-            crate::linux::tell_visible(true);
-            self.spring.play_in(0);
+        let w = Rc::downgrade(self);
+        self.drawer.open(anchor, move |_| {
+            if let Some(d) = w.upgrade() {
+                d.render();
+            }
+        });
+    }
+
+    /// A toggle from the bar for the drawer (`menu` false) or the quick
+    /// menu, by the rule every drawer follows. `same_view` is whether it
+    /// asks for the view shown last.
+    fn toggle(self: &Rc<Self>, same_view: bool, anchor: Option<Anchor>, menu: bool) {
+        match self.drawer.toggle(same_view) {
+            ToggleAction::Hide => self.hide(),
+            ToggleAction::Open | ToggleAction::Switch if menu => self.show_menu(anchor),
+            ToggleAction::Open | ToggleAction::Switch => self.show(anchor),
+            ToggleAction::Ignore => {}
         }
     }
 
-    /// Whether a toggle is the rest of the click on the bar icon that closed
-    /// the drawer (or the quick menu: `menu` still says which).
-    fn swallow_toggle(&self) -> bool {
-        self.outside.as_ref().is_some_and(|o| o.swallow_toggle())
+    fn close(self: &Rc<Self>, why: Close) {
+        self.drawer.close(why);
     }
 
     fn hide(self: &Rc<Self>) {
-        if !self.visible.replace(false) {
-            return;
-        }
-        if let Some(o) = &self.outside {
-            o.closing();
-        }
-        crate::linux::tell_visible(false);
-        let w = Rc::downgrade(self);
-        self.spring.play_out(move || {
-            if let Some(d) = w.upgrade()
-                && !d.visible.get()
-            {
-                d.window.set_visible(false);
-            }
-        });
+        self.close(Close::Asked);
     }
 
     fn set_tab(self: &Rc<Self>, tab: Tab) {
@@ -822,7 +758,7 @@ impl Drawer {
     /// tabs are drawn again as minutes pass, and the keyboard must not lose
     /// its place.
     fn focused_name(&self) -> Option<String> {
-        let focus = GtkWindowExt::focus(&self.window)?;
+        let focus = GtkWindowExt::focus(self.window())?;
         let name = focus.widget_name().to_string();
         (focus.is_ancestor(&self.content) && name.starts_with("do-")).then_some(name)
     }
@@ -1278,7 +1214,7 @@ impl Drawer {
     /// Draws the panel for `snap` on `tab` into a PNG, then quits.
     pub fn shoot(
         self: &Rc<Self>,
-        out: String,
+        out: std::path::PathBuf,
         snap: Option<Snapshot>,
         tab: Option<String>,
         app: gtk::Application,
@@ -1301,40 +1237,12 @@ impl Drawer {
             _ => Tab::Now,
         };
         self.tab.set(tab);
-        // No layer surface here: give the window room for the panel.
-        let width = self.cfg.borrow().drawer.width as i32 + 48;
-        self.window.set_default_size(width, 980);
         if menu {
             self.show_menu(None);
         } else {
             self.show(None);
         }
-        let d = self.clone();
-        glib::timeout_add_local_once(Duration::from_millis(1200), move || {
-            d.spring.settle();
-            let tries = Rc::new(Cell::new(0));
-            glib::timeout_add_local(Duration::from_millis(100), move || {
-                let widget: gtk::Widget = d.spring.clone().upcast();
-                let (wd, ht) = (widget.width(), widget.height());
-                let paintable = gtk::WidgetPaintable::new(Some(&widget));
-                let snapshot = gtk::Snapshot::new();
-                paintable.snapshot(&snapshot, wd as f64, ht as f64);
-                tries.set(tries.get() + 1);
-                match (snapshot.to_node(), widget.native().and_then(|n| n.renderer())) {
-                    (Some(node), Some(renderer)) => {
-                        let tex = renderer.render_texture(&node, None);
-                        match tex.save_to_png(&out) {
-                            Ok(()) => println!("{out} {wd}x{ht}"),
-                            Err(e) => eprintln!("layover-board: {e}"),
-                        }
-                    }
-                    _ if tries.get() < 50 => return glib::ControlFlow::Continue,
-                    _ => eprintln!("layover-board: nothing to draw ({wd}x{ht})"),
-                }
-                app.quit();
-                glib::ControlFlow::Break
-            });
-        });
+        self.drawer.shoot(out, Duration::from_millis(1200), app);
     }
 }
 
