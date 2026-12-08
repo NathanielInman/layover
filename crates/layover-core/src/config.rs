@@ -502,22 +502,21 @@ impl Default for Drawer {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Theme {
-    /// `waybar` takes the font and colors from the bar's style.css; `none`
-    /// keeps the built-in look.
-    pub from: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub accent: Option<String>,
+    /// The drawer's font family; empty keeps the shared look's.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub font: Option<String>,
-}
-
-impl Default for Theme {
-    fn default() -> Self {
-        Theme { from: "waybar".into(), accent: None, font: None }
-    }
+    /// Ignored: the drawer once took its colors and font from waybar's
+    /// stylesheet (`"waybar"` or `"none"`). It now has the look every
+    /// drawer shares; the key still parses so an old config keeps working.
+    #[serde(skip_serializing)]
+    pub from: Option<String>,
+    /// Ignored, like `from`: the accent now comes from the shared look
+    /// (`@define-color ba_accent` in a style.css overrides it).
+    #[serde(skip_serializing)]
+    pub accent: Option<String>,
 }
 
 /// What a loosened value puts at risk.
@@ -692,9 +691,6 @@ impl Config {
         }
         if !(0.0..=64.0).contains(&d.gap) {
             bail!("drawer.gap is {}; it must be between 0 and 64", d.gap);
-        }
-        if !matches!(self.theme.from.as_str(), "waybar" | "none") {
-            bail!("theme.from is \"{}\"; use \"waybar\" or \"none\"", self.theme.from);
         }
         let im = &self.saver.immich;
         if self.saver.images_dir().is_some() && !im.url.trim().is_empty() {
@@ -1015,6 +1011,18 @@ mod tests {
     #[test]
     fn empty_file_is_the_defaults() {
         assert_eq!(Config::parse("").unwrap(), Config::default());
+    }
+
+    #[test]
+    fn the_old_theme_keys_still_parse() {
+        let cfg = Config::parse(
+            "[theme]\nfrom = \"none\"\naccent = \"#203040\"\nfont = \"JetBrains Mono\"",
+        )
+        .unwrap();
+        assert_eq!(cfg.theme.font.as_deref(), Some("JetBrains Mono"));
+        assert!(Config::parse("[theme]\nfrom = \"anything\"").is_ok(), "ignored, not checked");
+        let shown = toml::to_string(&cfg).unwrap();
+        assert!(!shown.contains("from") && !shown.contains("accent"), "{shown}");
     }
 
     fn check_table_keys(prefix: &str, defaults: &toml::Table, shipped: &toml::Table) {

@@ -1,194 +1,91 @@
-/* Layover drawer default theme. With theme.from = "waybar" the bar's own
-   colors and font replace these tokens. Override anything in
-   ~/.config/layover/style.css; redefining an @define-color token recolors
-   everything that uses it.
+/* Layover's own widgets. The panel, header, tabs, notice, footer, entries,
+   badges, meters and scrollbars, and the @ba_ color tokens, come from
+   bar-anchor's shared look, which every drawer uses. Override anything for
+   every drawer in ~/.config/bar-anchor/style.css, or for Layover alone in
+   ~/.config/layover/style.css. */
 
-   Words keep 4.5:1 on everything they sit on (theme.rs checks these values
-   and moves the bar's until they do), so a new tint under text belongs in
-   its list of surfaces. */
-
-@define-color lo_panel rgba(30, 32, 36, 0.97);
-@define-color lo_well #15171a;
-@define-color lo_border #41464e;
-@define-color lo_fg #c5c8c6;
-@define-color lo_dim #9ba1a9;
-@define-color lo_tile rgba(255, 255, 255, 0.035);
-@define-color lo_tile_border rgba(255, 255, 255, 0.07);
-@define-color lo_tile_hover #33373d;
-@define-color lo_accent #88c0d0;
-@define-color lo_ok #a3be8c;
-@define-color lo_held #ebcb8b;
-@define-color lo_bad #cc8188;
-@define-color lo_idle #92969c;
-@define-color lo_on_accent #15171a;
-
-window.layover {
-  background: transparent;
-  color: @lo_fg;
-  font-family: monospace;
-  font-size: 13px;
-}
-window.layover * { font-family: inherit; }
-
-.panel {
-  background: @lo_panel;
-  border: 1px solid @lo_border;
-  border-radius: 16px;
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(0, 0, 0, 0.35);
-  padding: 14px;
-}
-
-.dim { color: @lo_dim; }
 .num { font-feature-settings: "tnum"; }
 
-/* ---- the state colors, by the lamp's class ---- */
-.armed, .dark { color: @lo_dim; }
-.held, .loose, .warn { color: @lo_held; }
-.error { color: @lo_bad; }
-.saver { color: @lo_accent; }
-
-/* ---- header ---- */
-.lamp { font-size: 15px; }
-.brand { font-weight: bold; letter-spacing: 2px; font-size: 12px; }
-.sub { color: @lo_dim; font-size: 11px; }
-.chip {
-  font-size: 11px;
-  font-weight: bold;
-  padding: 2px 9px;
-  border-radius: 999px;
-  background: alpha(@lo_fg, 0.08);
-}
-.chip.warn { background: alpha(@lo_held, 0.15); }
-.chip.error { background: alpha(@lo_bad, 0.15); }
-.chip.saver { background: alpha(@lo_accent, 0.15); }
-
-.notice { color: @lo_dim; font-size: 11px; }
-.notice.error { color: @lo_bad; }
-
-/* ---- tabs ---- */
-.tabs button {
-  background: transparent;
-  border: none;
-  border-radius: 7px;
-  box-shadow: none;
-  color: @lo_dim;
-  min-height: 0;
-  padding: 4px 0;
-  font-size: 11.5px;
-}
-.tabs button:hover { background: @lo_tile_hover; color: @lo_fg; }
-.tabs button.on { background: @lo_accent; color: @lo_on_accent; font-weight: bold; }
-
-/* ---- keyboard focus, switches and entries ---- */
-window.layover button:focus-visible,
-window.layover switch:focus-visible {
-  outline: 2px solid @lo_accent;
+/* ---- keyboard focus and switches ---- */
+window.drawer button:focus-visible,
+window.drawer switch:focus-visible {
+  outline: 2px solid @ba_accent;
   outline-offset: 1px;
 }
-window.layover button.primary:focus-visible,
-window.layover .tabs button.on:focus-visible { outline-color: @lo_fg; }
-window.layover switch {
-  background: @lo_well;
-  border: 1px solid @lo_idle;
+window.drawer button.primary:focus-visible { outline-color: @ba_fg; }
+window.drawer switch {
+  background: @ba_well;
+  border: 1px solid @ba_idle;
   box-shadow: none;
 }
-window.layover switch > slider { background: @lo_idle; border-color: @lo_idle; box-shadow: none; }
-window.layover switch:checked { background: @lo_accent; border-color: @lo_accent; }
-window.layover switch:checked > slider { background: @lo_on_accent; border-color: @lo_on_accent; }
-window.layover switch:disabled { background: transparent; border-style: dashed; opacity: 1; }
-window.layover switch > image { color: transparent; }
-window.layover entry {
-  background: @lo_well;
-  color: @lo_fg;
-  border: 1px solid @lo_idle;
-  box-shadow: none;
-}
-window.layover entry:focus-within { outline: 2px solid @lo_accent; outline-offset: -1px; }
-window.layover entry > text > placeholder { color: @lo_dim; opacity: 1; }
-window.layover entry > image { color: @lo_dim; }
+window.drawer switch > slider { background: @ba_idle; border-color: @ba_idle; box-shadow: none; }
+window.drawer switch:checked { background: @ba_accent; border-color: @ba_accent; }
+window.drawer switch:checked > slider { background: @ba_ink; border-color: @ba_ink; }
+window.drawer switch:disabled { background: transparent; border-style: dashed; opacity: 1; }
+window.drawer switch > image { color: transparent; }
+window.drawer entry > image { color: @ba_dim; }
 
 /* ---- cards ---- */
 .card {
-  background: @lo_tile;
-  border: 1px solid @lo_tile_border;
+  background: @ba_tile;
+  border: 1px solid alpha(@ba_border, 0.6);
   border-radius: 10px;
   padding: 10px 11px;
 }
-.card.loose { border-color: alpha(@lo_held, 0.45); background: alpha(@lo_held, 0.05); }
-.card.warn { border-color: alpha(@lo_held, 0.35); }
-.card.error { border-color: alpha(@lo_bad, 0.45); }
-.card.saver { border-color: alpha(@lo_accent, 0.35); }
+.card.caution { border-color: alpha(@ba_caution, 0.40); }
+.card.stop { border-color: alpha(@ba_stop, 0.55); }
+.card.frost { border-color: alpha(@ba_frost, 0.40); }
+.card.loose { border-color: alpha(@ba_caution, 0.45); background: mix(@ba_tile, @ba_caution, 0.05); }
 /* A card takes its state's border, not its color: only the headline does. */
-.card.warn, .card.error, .card.saver, .card.loose, .card.armed, .card.dark, .card.off { color: @lo_fg; }
+.card.go, .card.caution, .card.stop, .card.frost, .card.violet, .card.idle { color: @ba_fg; }
 .t-label {
-  color: @lo_dim;
+  color: @ba_dim;
   font-size: 10px;
   font-weight: bold;
   letter-spacing: 1px;
 }
-.card.loose .t-label.head { color: @lo_held; }
+.card.loose .t-label.head { color: @ba_caution; }
 .big { font-size: 24px; font-weight: bold; }
-.big.armed { color: @lo_fg; }
 .reason { font-size: 12px; }
-.cheap { font-size: 12px; color: @lo_held; }
+.cheap { font-size: 12px; color: @ba_caution; }
 .key { font-weight: bold; font-size: 12px; }
-.why { color: @lo_dim; font-size: 11.5px; }
+.why { color: @ba_dim; font-size: 11.5px; }
 
 /* ---- hacks ---- */
 .hack-name { font-weight: bold; font-size: 13.5px; }
-.about { color: @lo_dim; font-size: 11.5px; }
-.pass { color: @lo_ok; font-weight: bold; font-size: 11px; }
-.fail { color: @lo_bad; font-weight: bold; font-size: 11px; }
-.stale { color: @lo_held; font-weight: bold; font-size: 11px; }
-.showing { color: @lo_accent; font-size: 10.5px; font-weight: bold; }
+.about { color: @ba_dim; font-size: 11.5px; }
+.verdict { font-weight: bold; font-size: 11px; }
+.showing { color: @ba_accent; font-size: 10.5px; font-weight: bold; }
 
 /* ---- history ---- */
-.hist-time { color: @lo_dim; font-size: 11px; font-feature-settings: "tnum"; min-width: 64px; }
+.hist-time { color: @ba_dim; font-size: 11px; font-feature-settings: "tnum"; min-width: 64px; }
 .hist-what { font-weight: bold; font-size: 12px; }
-.hist-why { color: @lo_dim; font-size: 11.5px; }
+.hist-why { color: @ba_dim; font-size: 11.5px; }
 
 /* ---- buttons ---- */
-.buttons button {
-  background: @lo_tile;
-  border: 1px solid @lo_tile_border;
-  border-radius: 8px;
-  box-shadow: none;
-  color: @lo_fg;
-  min-height: 0;
-  padding: 4px 11px;
-  font-size: 12px;
-}
-.buttons button:hover { background: @lo_tile_hover; }
-.buttons button:disabled { color: @lo_idle; background: transparent; border-style: dashed; }
-.buttons button.primary {
-  background: @lo_accent;
-  border-color: @lo_accent;
-  color: @lo_on_accent;
-  font-weight: bold;
-}
-.buttons button.primary:hover { border-color: @lo_fg; }
-.buttons button.primary:disabled { background: transparent; border-color: @lo_tile_border; color: @lo_idle; }
-
-.foot { color: @lo_dim; font-size: 10.5px; }
+.actions button { font-size: 12px; padding: 4px 11px; }
+.actions button:disabled { color: @ba_idle; background: transparent; border-style: dashed; }
+.actions button.primary:hover { border-color: @ba_fg; }
+.actions button.primary:disabled { background: transparent; border-color: @ba_border; color: @ba_idle; }
 
 /* ---- the hacks gallery ---- */
 .chips flowboxchild { padding: 0; min-width: 0; min-height: 0; }
 button.chip {
   background: transparent;
-  border: 1px solid @lo_tile_border;
+  border: 1px solid @ba_border;
   border-radius: 999px;
   box-shadow: none;
-  color: @lo_dim;
+  color: @ba_dim;
   min-height: 0;
   min-width: 0;
   padding: 2px 9px;
   font-size: 11px;
 }
-button.chip:hover { background: @lo_tile_hover; color: @lo_fg; }
-button.chip.on { background: alpha(@lo_accent, 0.16); border-color: alpha(@lo_accent, 0.45); color: @lo_fg; }
+button.chip:hover { background: @ba_tile_hover; color: @ba_fg; }
+button.chip.active { background: alpha(@ba_accent, 0.16); border-color: alpha(@ba_accent, 0.45); color: @ba_fg; }
 .seg {
-  background: @lo_well;
-  border: 1px solid @lo_border;
+  background: @ba_well;
+  border: 1px solid @ba_border;
   border-radius: 8px;
   padding: 2px;
 }
@@ -197,19 +94,18 @@ button.chip.on { background: alpha(@lo_accent, 0.16); border-color: alpha(@lo_ac
   border: none;
   box-shadow: none;
   border-radius: 6px;
-  color: @lo_dim;
+  color: @ba_dim;
   min-height: 0;
   padding: 3px 9px;
   font-size: 11px;
 }
-.seg button:hover { color: @lo_fg; }
-.seg button.on { background: @lo_tile_hover; color: @lo_fg; font-weight: bold; }
+.seg button:hover { color: @ba_fg; }
+.seg button.active { background: @ba_tile_hover; color: @ba_fg; font-weight: bold; }
 .seg.wide button { padding: 6px 0; font-size: 11.5px; }
-.seg button.on.never { background: alpha(@lo_bad, 0.22); }
-.seg button.on.often { background: alpha(@lo_held, 0.2); }
+.seg button.active.never { background: alpha(@ba_stop, 0.22); }
+.seg button.active.often { background: alpha(@ba_caution, 0.2); }
 .count { font-size: 11px; }
 .small { font-size: 11px; }
-.empty-note { padding: 18px 4px; font-size: 12px; }
 .card.hack { padding: 6px; }
 button.open {
   background: transparent;
@@ -223,21 +119,21 @@ button.open {
   border-radius: 7px;
 }
 .thumb { background: #000; border-radius: 7px; }
-.thumb.empty { background: @lo_well; }
+.thumb.missing { background: @ba_well; }
 .big-thumb { border-radius: 10px; }
 .card.hack.out .thumb, .hack-line.out .thumb { opacity: 0.4; }
-.card.hack.out .hack-name, .hack-line.out .hack-name { color: @lo_dim; }
+.card.hack.out .hack-name, .hack-line.out .hack-name { color: @ba_dim; }
 .hack-row { padding: 0 2px 0 4px; }
 .hack-line { padding: 4px 6px; border-radius: 9px; }
-.hack-line:hover { background: @lo_tile; }
-.kind { color: @lo_dim; font-size: 10.5px; }
-.badge {
+.hack-line:hover { background: @ba_tile; }
+.kind { color: @ba_dim; font-size: 10.5px; }
+/* ON SCREEN and UP NEXT over a picture. */
+.badge.on-thumb {
   margin: 6px;
   padding: 1px 7px;
+  border: none;
   border-radius: 999px;
-  background: @lo_well;
-  color: @lo_accent;
-  font-size: 10px;
+  background: @ba_well;
   font-weight: bold;
 }
 button.star {
@@ -248,45 +144,40 @@ button.star {
   min-width: 0;
   padding: 1px 6px;
   border-radius: 7px;
-  color: @lo_idle;
+  color: @ba_idle;
   font-size: 17px;
 }
-button.star:hover { background: @lo_tile_hover; color: @lo_fg; }
-button.star:disabled { color: @lo_idle; }
-button.star:checked { color: @lo_held; background: transparent; }
+button.star:hover { background: @ba_tile_hover; color: @ba_fg; }
+button.star:disabled { color: @ba_idle; }
+button.star:checked { color: @ba_caution; background: transparent; }
 .sheet-name { font-size: 20px; font-weight: bold; }
-.meter { font-size: 11.5px; }
-.meter-name { color: @lo_fg; }
-.meter-value { color: @lo_dim; font-feature-settings: "tnum"; }
-.meter levelbar trough { min-height: 6px; background: @lo_well; border: none; border-radius: 999px; padding: 0; }
-.meter levelbar block { min-height: 6px; border-radius: 999px; border: none; }
-.meter levelbar block.filled { background: @lo_ok; }
-.meter levelbar.over block.filled { background: @lo_bad; }
-.meter levelbar block.empty { background: transparent; }
+.meter-row { font-size: 11.5px; }
+.meter-name { color: @ba_fg; }
+.meter-value { color: @ba_dim; font-feature-settings: "tnum"; }
 
 /* ---- the now tab ---- */
 .aside { font-size: 12px; }
-.rail { color: @lo_fg; }
-.rail-accent { color: @lo_accent; }
-.rail-accent.held { color: @lo_held; }
-.rail-dim { color: @lo_dim; }
-.rail-hole { color: @lo_well; }
+.rail { color: @ba_fg; }
+.rail-accent { color: @ba_accent; }
+.rail-accent.held { color: @ba_caution; }
+.rail-dim { color: @ba_dim; }
+.rail-hole { color: @ba_well; }
 .hold-dot { font-size: 9px; margin-top: 3px; }
-.hold-dot.mine { color: @lo_held; }
-.hold-dot.theirs { color: @lo_accent; }
+.hold-dot.mine { color: @ba_caution; }
+.hold-dot.theirs { color: @ba_accent; }
 .hold-what { font-size: 12px; }
 .hold-chips button {
-  background: @lo_tile;
-  border: 1px solid @lo_tile_border;
+  background: @ba_tile;
+  border: 1px solid alpha(@ba_border, 0.6);
   border-radius: 8px;
   box-shadow: none;
-  color: @lo_fg;
+  color: @ba_fg;
   min-height: 0;
   padding: 5px 0;
   font-size: 11.5px;
 }
-.hold-chips button:disabled { color: @lo_idle; background: transparent; border-style: dashed; }
-.hold-chips button:hover { background: alpha(@lo_held, 0.15); border-color: @lo_held; }
+.hold-chips button:disabled { color: @ba_idle; background: transparent; border-style: dashed; }
+.hold-chips button:hover { background: alpha(@ba_caution, 0.15); border-color: @ba_caution; }
 .later { opacity: 0.7; }
 .next-name { font-size: 12px; font-weight: bold; }
 
@@ -297,30 +188,22 @@ button.star:checked { color: @lo_held; background: transparent; }
   border: none;
   box-shadow: none;
   border-radius: 7px;
-  color: @lo_fg;
+  color: @ba_fg;
   min-height: 0;
   padding: 7px 9px;
   font-size: 12px;
 }
-.menu-items button:hover { background: @lo_tile_hover; }
-.menu-items button:hover .key-hint { color: @lo_fg; }
-.menu-items button:disabled { color: @lo_idle; }
-.key-hint {
-  color: @lo_dim;
-  font-size: 10px;
-  border: 1px solid @lo_border;
-  border-radius: 4px;
-  padding: 0 5px;
-}
+.menu-items button:hover { background: @ba_tile_hover; }
+.menu-items button:disabled { color: @ba_idle; }
 
 /* ---- the day ---- */
-.day-none { color: alpha(@lo_fg, 0.05); }
-.day-armed { color: alpha(@lo_idle, 0.85); }
-.day-held { color: @lo_held; }
-.day-saver { color: @lo_accent; }
-.day-dark { color: @lo_well; }
-.day-edge { color: @lo_idle; }
-.day-now { color: @lo_fg; }
+.day-none { color: alpha(@ba_fg, 0.05); }
+.day-armed { color: alpha(@ba_idle, 0.85); }
+.day-held { color: @ba_caution; }
+.day-saver { color: @ba_frost; }
+.day-dark { color: @ba_well; }
+.day-edge { color: @ba_idle; }
+.day-now { color: @ba_fg; }
 .swatch { font-size: 11px; }
-.swatch.day-dark { color: @lo_idle; }
-.hour { color: @lo_dim; font-size: 10px; }
+.swatch.day-dark { color: @ba_idle; }
+.hour { color: @ba_dim; font-size: 10px; }

@@ -404,7 +404,7 @@ many minutes and when; a row whose key no longer matches is stale.
 
 `[lamp]` sets how loudly the lamp shows each thing that keeps a station
 from coming ([the lamp](#the-lamp)). `[bar]`, `[drawer]` and `[theme]` set where the drawer opens from, its size
-and its look; the rest is the idle line, holds, care, power and the saver
+and its font; the rest is the idle line, holds, care, power and the saver
 (`hacks`, `skip`, `often`, `antialias`, which defaults to `true`, `images`, the
 picture folder for the picture hacks, and `[saver.immich]`, both empty by
 default).
@@ -513,8 +513,11 @@ is still on the moon and sends the anchor; the drawer covers the monitor
 with a transparent overlay surface, places the panel next to the bar at the
 click (`bar_anchor::place`) and springs it open from there. Under sway
 and niri the anchor comes from waybar's config, as in Tannoy; elsewhere, or
-with `--center`, it opens centered. With `theme.from = "waybar"` it takes
-the bar's font and colors, then `~/.config/layover/style.css` on top.
+with `--center`, it opens centered. It has the look every drawer of the
+suite shares (`bar_anchor::look`): the shared palette and stylesheet, then
+`~/.config/bar-anchor/style.css` (every drawer) and
+`~/.config/layover/style.css` (this one) on top, read when the drawer
+starts. `theme.font` sets its font.
 
 Escape closes the drawer. So does a click anywhere outside the panel, on any
 monitor, and it still lands where it was aimed (`bar_anchor::outside`). The
@@ -585,9 +588,8 @@ close it only once the daemon took them.
 Everything works by keyboard and screen reader: each control has a name and
 says whether it is pressed, picked or on, a focused one shows an outline, and
 the rail and the day strip describe what they draw. Text keeps 4.5:1 on
-everything it sits on, with the built-in theme or any bar's: the drawer takes
-the bar's colors and moves a text or state color toward black or white only as
-far as that needs.
+everything it sits on: bar-anchor's palette is held to it by its tests, and
+the drawer's own colors are its tokens.
 
 Keys: `1` to `3` pick a tab, `n` starts the saver, `h` holds for an hour,
 `+` and `-` lengthen or shorten a hold by 15 minutes, `r` releases, `/`

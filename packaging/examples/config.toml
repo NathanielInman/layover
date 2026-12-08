@@ -255,8 +255,7 @@ max_height = 0.85
 gap = 8.0
 
 [theme]
-# "waybar" takes the drawer's font and colors from your bar's style.css;
-# "none" keeps the built-in look. Optional overrides:
-#   accent = "#88c0d0"
+# The drawer has the look every drawer of the suite shares; restyle it in
+# ~/.config/bar-anchor/style.css (every drawer) or ~/.config/layover/style.css.
+# Optional: the drawer's font family.
 #   font = "JetBrains Mono"
-from = "waybar"

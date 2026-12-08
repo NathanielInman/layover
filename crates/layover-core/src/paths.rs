@@ -73,7 +73,7 @@ pub fn wear_cache() -> PathBuf {
     state_dir().join("wear.json")
 }
 
-/// The drawer's own stylesheet, layered over the bar's look.
+/// The drawer's own stylesheet, layered over the look every drawer shares.
 pub fn style_file() -> PathBuf {
     config_dir().join("style.css")
 }

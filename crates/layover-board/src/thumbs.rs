@@ -268,9 +268,9 @@ fn show(view: &View, texture: Option<&gdk::Texture>) {
     match texture {
         Some(t) => {
             pic.set_paintable(Some(t));
-            pic.remove_css_class("empty");
+            pic.remove_css_class("missing");
         }
-        None if pic.paintable().is_none() => pic.add_css_class("empty"),
+        None if pic.paintable().is_none() => pic.add_css_class("missing"),
         None => {}
     }
 }
@@ -284,7 +284,7 @@ fn start_timer(view: &Rc<View>, frames: Frames, fps: u32) {
     let tick = move || {
         let Some(pic) = weak.upgrade().and_then(|v| v.pic.upgrade()) else { return };
         pic.set_paintable(Some(&frames[at.get() % frames.len()]));
-        pic.remove_css_class("empty");
+        pic.remove_css_class("missing");
         at.set(at.get() + 1);
     };
     tick();

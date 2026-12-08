@@ -160,9 +160,9 @@ impl Verdict {
 
     fn class(self) -> &'static str {
         match self {
-            Verdict::Passes => "pass",
-            Verdict::Fails => "fail",
-            Verdict::Stale => "stale",
+            Verdict::Passes => "go",
+            Verdict::Fails => "stop",
+            Verdict::Stale => "caution",
         }
     }
 }
@@ -380,7 +380,7 @@ impl Drawer {
         count.set_ellipsize(gtk::pango::EllipsizeMode::End);
         line.append(&count);
         let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        buttons.add_css_class("buttons");
+        buttons.add_css_class("actions");
         let measure = self.measure_ui("Measure", None);
         measure.start.set_tooltip_text(Some("Run the wear test on every hack against your config"));
         buttons.append(&measure.start);
@@ -402,7 +402,7 @@ impl Drawer {
 
         let list = gtk::Box::new(gtk::Orientation::Vertical, 8);
         root.append(&list);
-        let none = label("No hack matches.", &["dim", "empty-note"]);
+        let none = label("No hack matches.", &["dim", "empty"]);
         none.set_visible(false);
         root.append(&none);
 
@@ -537,7 +537,7 @@ impl Drawer {
         if let Some(v) = verdict {
             set_text(&item.mark, v.text());
             item.mark.set_tooltip_text((v == Verdict::Stale).then_some(v.text()));
-            item.mark.set_css_classes(&[v.class()]);
+            item.mark.set_css_classes(&["verdict", v.class()]);
         }
         let mut said = format!("{}, {}", h.name, kind_label(h));
         for more in [verdict.map(Verdict::text), badge].into_iter().flatten() {
@@ -676,7 +676,7 @@ impl Drawer {
             self.picture_width(),
             Plays::Hovered,
         )));
-        let badge = label("", &["badge"]);
+        let badge = label("", &["badge", "frost", "on-thumb"]);
         badge.set_halign(gtk::Align::Start);
         badge.set_valign(gtk::Align::Start);
         overlay.add_overlay(&badge);
@@ -800,7 +800,7 @@ impl Drawer {
     fn build_sheet(self: &Rc<Self>, h: &HackView) -> SheetUi {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 10);
         let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        top.add_css_class("buttons");
+        top.add_css_class("actions");
         let back = gtk::Button::with_label("\u{2039} All hacks");
         name(&back, "All hacks");
         let w = Rc::downgrade(self);
@@ -885,7 +885,7 @@ impl Drawer {
 
         // Both rows are buttons: the first is the wide one.
         let first = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        first.add_css_class("buttons");
+        first.add_css_class("actions");
         let audition = gtk::Button::with_label("Audition from here");
         audition.add_css_class("primary");
         audition.set_hexpand(true);
@@ -899,7 +899,7 @@ impl Drawer {
         first.append(&audition);
         card.append(&first);
         let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        buttons.add_css_class("buttons");
+        buttons.add_css_class("actions");
         let preview = gtk::Button::with_label("Preview 20s");
         preview.set_tooltip_text(Some("Close the drawer and show this hack for 20 seconds (p)"));
         let (w, id) = (Rc::downgrade(self), h.id.clone());
@@ -927,7 +927,7 @@ impl Drawer {
         outer.append(&wear);
         let measure = self.measure_ui("Measure this hack", Some(&h.id));
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        row.add_css_class("buttons");
+        row.add_css_class("actions");
         row.append(&measure.start);
         row.append(&measure.cancel);
         outer.append(&row);
@@ -1013,7 +1013,7 @@ impl Drawer {
         t.set_hexpand(true);
         head.append(&t);
         if let Some(v) = verdict {
-            head.append(&label(v.text(), &[v.class()]));
+            head.append(&label(v.text(), &["verdict", v.class()]));
         }
         card.append(&head);
         match &row {
@@ -1137,11 +1137,13 @@ fn span(minutes: u32) -> String {
 /// A row: name, a bar of how much of its budget a value uses, the numbers.
 fn meter(name: &str, used: f32, text: &str) -> gtk::Box {
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    row.add_css_class("meter");
+    row.add_css_class("meter-row");
     let n = label(name, &["meter-name"]);
     n.set_width_chars(13);
     row.append(&n);
     let bar = gtk::LevelBar::for_interval(0.0, 1.0);
+    bar.add_css_class("meter");
+    bar.add_css_class("go");
     bar.set_value(used.clamp(0.0, 1.0) as f64);
     bar.set_hexpand(true);
     bar.set_valign(gtk::Align::Center);

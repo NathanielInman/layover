@@ -22,8 +22,6 @@ mod linux;
 #[cfg(target_os = "linux")]
 mod rail;
 #[cfg(target_os = "linux")]
-mod theme;
-#[cfg(target_os = "linux")]
 mod thumbs;
 
 #[cfg(target_os = "linux")]

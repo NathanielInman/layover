@@ -9,6 +9,7 @@ use bar_anchor::Anchor;
 use bar_anchor::motion::{Motion, Spring};
 use bar_anchor::outside::Outside;
 use bar_anchor::stage::Stage;
+use bar_anchor::widgets::{Status, set_status};
 use gtk::prelude::*;
 use gtk::{gdk, glib};
 use gtk4_layer_shell::{Edge as LsEdge, Layer, LayerShell};
@@ -28,8 +29,8 @@ pub enum Msg {
     /// Another app's drawer opened: close this one.
     OtherDrawerOpened,
     Event(BoardEvent),
-    /// A watched stylesheet, the config or the wear cache changed.
-    Restyle,
+    /// The config or the wear cache changed.
+    Reload,
     /// The daemon's socket closed.
     Disconnected,
     /// A line of `layover wear`'s output.
@@ -107,13 +108,6 @@ fn find_monitor(name: &str) -> Option<gdk::Monitor> {
         .find(|m| m.connector().is_some_and(|c| c == name))
 }
 
-fn set_state_class(w: &impl IsA<gtk::Widget>, state: &str) {
-    for c in ["armed", "held", "saver", "dark", "warn", "error", "off"] {
-        w.remove_css_class(c);
-    }
-    w.add_css_class(state);
-}
-
 /// `layover` next to `layover-board`, else on PATH.
 pub(crate) fn layover_exe() -> std::ffi::OsString {
     std::env::current_exe()
@@ -144,9 +138,9 @@ fn glyph(text: &str, classes: &[&str]) -> gtk::Label {
 /// Shows `b` as picked or not, also to a screen reader.
 pub(crate) fn set_picked(b: &gtk::Button, on: bool) {
     if on {
-        b.add_css_class("on");
+        b.add_css_class("active");
     } else {
-        b.remove_css_class("on");
+        b.remove_css_class("active");
     }
     b.update_state(&[gtk::accessible::State::Pressed(if on {
         gtk::AccessibleTristate::True
@@ -162,6 +156,17 @@ pub(crate) fn set_picked(b: &gtk::Button, on: bool) {
 /// the state only says where the line is.
 fn tone(s: &Snapshot) -> &str {
     if s.lamp.class.is_empty() { &s.state } else { &s.lamp.class }
+}
+
+/// The shared look's state for the lamp's class: amber is caution, red is
+/// stop, a running saver is frost, and armed, dark and off are idle.
+fn status(s: &Snapshot) -> Status {
+    match tone(s) {
+        "warn" | "held" => Status::Caution,
+        "error" => Status::Stop,
+        "saver" => Status::Frost,
+        _ => Status::Idle,
+    }
 }
 
 fn without_daemon(last: Option<Snapshot>) -> Snapshot {
@@ -246,7 +251,6 @@ impl Drawer {
     pub fn new(app: &gtk::Application, tx: async_channel::Sender<Msg>, layer: bool) -> Rc<Drawer> {
         let cfg = load_config();
         let window = gtk::ApplicationWindow::new(app);
-        window.add_css_class("layover");
         window.set_decorated(false);
         window.set_title(Some("Layover"));
         if layer {
@@ -259,7 +263,7 @@ impl Drawer {
             window.set_exclusive_zone(0);
         }
 
-        let lamp = glyph(MOON, &["lamp", "armed"]);
+        let lamp = glyph(MOON, &["lamp", "idle"]);
         lamp.set_valign(gtk::Align::Center);
         let brand = label("LAYOVER", &["brand"]);
         let sub = label("", &["sub"]);
@@ -268,9 +272,10 @@ impl Drawer {
         who.append(&brand);
         who.append(&sub);
         who.set_hexpand(true);
-        let chip = label("armed", &["chip", "armed"]);
+        let chip = label("armed", &["chip", "idle"]);
         chip.set_valign(gtk::Align::Center);
         let header = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        header.add_css_class("header");
         header.append(&lamp);
         header.append(&who);
         header.append(&chip);
@@ -309,8 +314,9 @@ impl Drawer {
 
         let foot = label(
             "1-3 tabs \u{b7} n start \u{b7} h hold \u{b7} + \u{2212} longer/shorter \u{b7} r release \u{b7} Esc",
-            &["foot"],
+            &["footer"],
         );
+        foot.set_ellipsize(gtk::pango::EllipsizeMode::End);
         let panel = gtk::Box::new(gtk::Orientation::Vertical, 12);
         panel.add_css_class("panel");
         panel.append(&header);
@@ -453,9 +459,9 @@ impl Drawer {
                 }
             }
             Msg::Event(BoardEvent::Hide) => self.hide(),
-            Msg::Restyle => {
-                crate::linux::apply_styles();
+            Msg::Reload => {
                 let cfg = load_config();
+                crate::linux::apply_font(&cfg);
                 self.stage.set_geometry(cfg.drawer.width, cfg.drawer.max_height, cfg.drawer.gap);
                 *self.cfg.borrow_mut() = cfg;
                 *self.wear.borrow_mut() = WearCache::load(&paths::wear_cache());
@@ -738,16 +744,16 @@ impl Drawer {
             Some(s) if self.online.get() => s,
             last => without_daemon(last),
         };
-        set_state_class(&self.lamp, tone(&snap));
-        set_state_class(&self.chip, tone(&snap));
+        set_status(&self.lamp, status(&snap));
+        set_status(&self.chip, status(&snap));
         self.chip.set_label(&snap.state);
         self.sub.set_label(&snap.summary);
         for (t, b) in &self.tabs {
             let on = *t == self.tab.get();
             if on {
-                b.add_css_class("on");
+                b.add_css_class("active");
             } else {
-                b.remove_css_class("on");
+                b.remove_css_class("active");
             }
             b.update_state(&[gtk::accessible::State::Selected(Some(on))]);
         }
@@ -845,10 +851,10 @@ impl Drawer {
     fn render_now(self: &Rc<Self>, s: &Snapshot) {
         let card = gtk::Box::new(gtk::Orientation::Vertical, 6);
         card.add_css_class("card");
-        card.add_css_class(tone(s));
+        card.add_css_class(status(s).class());
         card.append(&label("THE IDLE LINE", &["t-label"]));
         let head = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-        head.append(&label(&s.headline, &["big", tone(s)]));
+        head.append(&label(&s.headline, &["big", status(s).class()]));
         let aside = match (s.hold_mins, s.state.as_str()) {
             (Some(m), _) => format!("for {}", mins(m)),
             (None, "armed") if s.idle_mins > 0 => format!("idle {}", mins(s.idle_mins)),
@@ -913,7 +919,7 @@ impl Drawer {
     /// from the lamp.
     fn render_menu(self: &Rc<Self>, s: &Snapshot) {
         let head = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        head.append(&label(&s.headline, &["menu-state", tone(s)]));
+        head.append(&label(&s.headline, &["menu-state", status(s).class()]));
         let aside = match (s.hold_mins, s.rail.saver) {
             (Some(m), _) => format!("{} left", mins(m)),
             (None, Some(at)) if s.state == "armed" => {
@@ -947,7 +953,7 @@ impl Drawer {
             let t = label(text, &[]);
             t.set_hexpand(true);
             row.append(&t);
-            row.append(&label(key, &["key-hint"]));
+            row.append(&label(key, &["badge", "key"]));
             b.set_child(Some(&row));
             b.set_widget_name(&format!("do-menu-{key}"));
             name(&b, text);
@@ -997,7 +1003,7 @@ impl Drawer {
                 name(&b, "Release your hold");
                 b.set_valign(gtk::Align::Center);
                 let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-                buttons.add_css_class("buttons");
+                buttons.add_css_class("actions");
                 let w = Rc::downgrade(self);
                 b.connect_clicked(move |_| {
                     if let Some(d) = w.upgrade() {
@@ -1068,7 +1074,7 @@ impl Drawer {
             &["dim", "small"],
         ));
         let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        buttons.add_css_class("buttons");
+        buttons.add_css_class("actions");
         let start = gtk::Button::with_label("Start saver now");
         start.add_css_class("primary");
         start.set_hexpand(true);
