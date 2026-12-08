@@ -2,6 +2,6 @@
    ~/.config/waybar/style.css and adjust the colors. The lamp is a Nerd Font
    moon; it hides itself while the daemon is off. */
 #custom-layover { color: #616e88; }
-#custom-layover.held,
-#custom-layover.loose { color: #ebcb8b; }
+#custom-layover.warn { color: #ebcb8b; }
+#custom-layover.error { color: #bf616a; }
 #custom-layover.saver { color: #88c0d0; }

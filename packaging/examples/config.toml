@@ -209,6 +209,39 @@ albums = []
 # When true, show only favorite photos (combined with `people` and `albums`).
 favorites = false
 
+[lamp]
+# What turns the moon in your bar amber ("warn") or red ("error") while the
+# line waits. "off" keeps it dim; the tooltip and `layover check` still say
+# what's wrong. Shipped: anything that keeps the screens from turning off is
+# red, anything that keeps only the saver away is amber.
+
+# Your own hold (`layover hold`, the drawer, the quick menu) or Audition:
+# nothing on the line runs until it ends, the dark included.
+# WARNING: below "error", a hold you forgot about leaves the panel lit
+# without the lamp saying so as loudly.
+hold = "error"
+
+# The saver doesn't come: something holds it (a meeting about to start),
+# line.saver is "off", or the saver keeps failing to run.
+saver = "warn"
+
+# The screens don't turn off: something holds the dark (a video, a call),
+# line.dark or line.locked_dark is "off", or a screen keeps turning itself
+# back on.
+# WARNING: below "error", a panel that never rests barely shows on the lamp.
+dark = "error"
+
+# The lock doesn't come up: something holds it, or it failed and the
+# session may be open.
+lock = "error"
+
+# Part of layover.toml can't be used (`layover check` says which).
+config = "warn"
+
+# Any other value looser than shipped: longer timings, looser care limits,
+# power.mode, feeds.cheap and the like.
+loosened = "off"
+
 [bar]
 # The layer-shell namespace of your bar's surface, so the drawer can open
 # from the clicked moon.

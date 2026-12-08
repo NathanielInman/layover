@@ -8,7 +8,7 @@
 use crate::board::{
     self, Day, DaySpan, HackView, HistoryView, HoldView, LooseView, Rail, Snapshot, StationView,
 };
-use crate::config::{AudioHold, Config, LockAt};
+use crate::config::{AudioHold, Config, LampLevels, Level, LockAt};
 use crate::holds::HoldSnapshot;
 use crate::lamp::Lamp;
 use crate::span::{Span, format_duration};
@@ -170,6 +170,13 @@ struct Rules {
     locked_dark_span: Span,
     summary: String,
     loose: Vec<String>,
+    /// `line.saver` is off: the saver never comes.
+    saver_off: bool,
+    /// `line.dark` or `line.locked_dark` is off: the screens may never rest.
+    dark_off: bool,
+    /// Something besides those is looser than shipped.
+    other_loose: bool,
+    levels: LampLevels,
     stations: Vec<StationView>,
     loose_views: Vec<LooseView>,
     rail: Rail,
@@ -237,6 +244,13 @@ impl Model {
                 locked_dark_span: cfg.line.locked_dark,
                 summary: cfg.summary(),
                 loose: cfg.loosened().iter().map(|l| format!("{} = {}", l.key, l.value)).collect(),
+                saver_off: cfg.line.saver == Span::Off,
+                dark_off: cfg.line.dark == Span::Off || cfg.line.locked_dark == Span::Off,
+                other_loose: cfg.loosened().iter().any(|l| {
+                    !(matches!(l.key, "line.saver" | "line.dark" | "line.locked_dark")
+                        && l.value == Span::Off.to_string())
+                }),
+                levels: cfg.lamp.clone(),
                 stations: board::stations(cfg),
                 loose_views: board::loosened(cfg),
                 rail: {
@@ -303,12 +317,7 @@ impl Model {
 
     /// Notes the lamp's class when it changes, for the day's strip.
     fn mark(&mut self) {
-        let class = match self.lamp().class.as_str() {
-            "held" => "held",
-            "saver" => "saver",
-            "dark" => "dark",
-            _ => "armed",
-        };
+        let class = self.state();
         if self.timeline.back().map(|(_, c)| *c) != Some(class) {
             self.timeline.push_back((self.now, class));
         }
@@ -367,7 +376,8 @@ impl Model {
         midnight: i64,
     ) -> Snapshot {
         let lamp = self.lamp();
-        let headline = match lamp.class.as_str() {
+        let state = self.state();
+        let headline = match state {
             "saver" => "Saver running",
             "dark" => "Screens off",
             "held" => "Held",
@@ -375,7 +385,7 @@ impl Model {
             _ => "Armed",
         };
         Snapshot {
-            state: lamp.class.clone(),
+            state: state.into(),
             headline: headline.into(),
             reason: lamp.tooltip.lines().next().unwrap_or_default().to_string(),
             summary: self.rules.summary.clone(),
@@ -977,7 +987,7 @@ impl Model {
     /// The lamp for waybar.
     pub fn lamp(&self) -> Lamp {
         let mut lines: Vec<String> = self.troubles.values().cloned().collect();
-        let class = match self.phase {
+        let state = match self.phase {
             Phase::Saver => {
                 lines.push("A hack is running. Any input dismisses it.".to_string());
                 lines.push(self.rules.summary.clone());
@@ -1012,17 +1022,63 @@ impl Model {
         if let Some(why) = &self.cheap {
             lines.push(format!("Cheap mode: {why}, so the saver draws at half rate."));
         }
-        let class = if !self.rules.loose.is_empty() {
+        if !self.rules.loose.is_empty() {
             lines.push(format!(
                 "Looser than shipped: {}. `layover check` says what each risks.",
                 self.rules.loose.join(", ")
             ));
-            if class == "armed" { "loose" } else { class }
-        } else {
-            class
+        }
+        // While the line waits, the class says how much is wrong; a saver
+        // or the dark covers the bar, so its own class stands.
+        let class = match state {
+            "armed" | "held" => self.level().class().unwrap_or("armed"),
+            running => running,
         };
-        let class = if class == "armed" && !self.troubles.is_empty() { "loose" } else { class };
-        Lamp::with_count(class, lines.join("\n"), self.lamp_count())
+        let mut lamp = Lamp::with_count(class, lines.join("\n"), self.lamp_count());
+        lamp.alt = state.into();
+        lamp
+    }
+
+    /// Where the line is, in a word: `armed`, `held`, `saver` or `dark`.
+    pub fn state(&self) -> &'static str {
+        match self.phase {
+            Phase::Saver => "saver",
+            Phase::Dark => "dark",
+            Phase::Active
+                if self.manual_left().is_some()
+                    || (self.held_by.is_some() && !self.pending.is_empty()) =>
+            {
+                "held"
+            }
+            Phase::Active => "armed",
+        }
+    }
+
+    /// How loudly the lamp speaks while the line waits: the loudest
+    /// `[lamp]` level of everything that keeps a station from coming.
+    fn level(&self) -> Level {
+        let r = &self.rules;
+        let l = &r.levels;
+        let mine = self.auditioning || self.manual_left().is_some();
+        // Your hold holds every station: it speaks as `hold`, not as them.
+        let held = |st: Station| !mine && self.held_by.is_some() && self.pending.contains(&st);
+        let trouble = |what: &str| self.troubles.contains_key(what);
+        [
+            (mine, l.hold),
+            (held(Station::Saver) || r.saver_off || trouble("saver"), l.saver),
+            (
+                held(Station::Dark) || held(Station::LockedDark) || r.dark_off || trouble("power"),
+                l.dark,
+            ),
+            (held(Station::Lock) || trouble("lock"), l.lock),
+            (trouble("config"), l.config),
+            (r.other_loose, l.loosened),
+        ]
+        .into_iter()
+        .filter(|(on, _)| *on)
+        .map(|(_, level)| level)
+        .max()
+        .unwrap_or(Level::Off)
     }
 }
 
@@ -1093,7 +1149,7 @@ mod tests {
         let mut m = model("");
         assert_eq!(reach(&mut m, 900, Station::Saver, video()), [Retry { after: 60 }]);
         let lamp = m.lamp();
-        assert_eq!(lamp.class, "held");
+        assert_eq!(lamp.class, "warn", "the saver held is amber");
         assert!(lamp.tooltip.contains("mpv is keeping the screen on"), "{}", lamp.tooltip);
         assert_eq!(
             m.step(960, Event::Retry { holds: video(), locked: false }),
@@ -1153,7 +1209,7 @@ mod tests {
         // Back at the desk: no lock in their face, but the lamp still says so.
         m.step(1210, Event::Resumed);
         assert!(m.step(1300, Event::Tick).is_empty());
-        assert_eq!(m.lamp().class, "loose");
+        assert_eq!(m.lamp().class, "error");
         m.step(1310, Event::LockAsked);
         m.step(1311, Event::LockConfirmed);
         assert_eq!(m.lamp().class, "armed");
@@ -1263,7 +1319,7 @@ mod tests {
     fn a_hold_of_any_length_fits() {
         let mut m = model("");
         m.step(5, Event::Hold { secs: u64::MAX });
-        assert_eq!(m.lamp().class, "held");
+        assert_eq!(m.lamp().class, "error");
         m.step(6, Event::Extend { secs: i64::MAX });
         m.step(6, Event::Extend { secs: i64::MIN });
         assert_eq!(m.lamp().class, "armed");
@@ -1329,7 +1385,7 @@ mod tests {
     fn a_manual_hold_holds_everything_until_it_runs_out() {
         let mut m = model("");
         m.step(0, Event::Hold { secs: 3600 });
-        assert_eq!(m.lamp().class, "held");
+        assert_eq!(m.lamp().class, "error");
         assert!(m.lamp().tooltip.contains("1h more"), "{}", m.lamp().tooltip);
         assert_eq!(reach(&mut m, 900, Station::Saver, quiet()), [Retry { after: 60 }]);
         assert_eq!(m.step(3600, Event::Tick), [Retry { after: 0 }]);
@@ -1358,7 +1414,7 @@ mod tests {
         m.step(10, Event::Idle { since: 0 });
         assert!(m.step(300, Event::Resumed).is_empty());
         assert_eq!(m.idle_secs(), 0);
-        assert_eq!(m.lamp().class, "held", "input doesn't end your hold");
+        assert_eq!(m.lamp().class, "error", "input doesn't end your hold");
     }
 
     #[test]
@@ -1373,7 +1429,7 @@ mod tests {
     fn scrolling_lengthens_shortens_and_releases_a_hold() {
         let mut m = model("");
         m.step(0, Event::Extend { secs: 900 });
-        assert_eq!(m.lamp().class, "held");
+        assert_eq!(m.lamp().class, "error");
         assert_eq!(m.lamp().text, format!("{} 15m", crate::lamp::MOON));
         m.step(60, Event::Extend { secs: 900 });
         assert_eq!(m.lamp().text, format!("{} 29m", crate::lamp::MOON));
@@ -1548,8 +1604,54 @@ mod tests {
     fn a_loosened_config_shows_on_the_lamp() {
         let m = model("[line]\ndark = \"off\"");
         let lamp = m.lamp();
-        assert_eq!(lamp.class, "loose");
+        assert_eq!(lamp.class, "error", "screens that never rest are red");
         assert!(lamp.tooltip.contains("line.dark = off"), "{}", lamp.tooltip);
+        assert_eq!(model("[line]\nsaver = \"off\"").lamp().class, "warn");
         assert_eq!(model("").lamp().class, "armed");
+    }
+
+    #[test]
+    fn values_that_only_cost_render_power_keep_the_moon_dim() {
+        let m = model("[power]\nmode = \"off\"\n[feeds]\ncheap = false");
+        let lamp = m.lamp();
+        assert_eq!(lamp.class, "armed");
+        assert!(
+            lamp.tooltip.contains("power.mode = off"),
+            "the tooltip still says: {}",
+            lamp.tooltip
+        );
+        let loud = model("[power]\nmode = \"off\"\n[lamp]\nloosened = \"warn\"");
+        assert_eq!(loud.lamp().class, "warn");
+    }
+
+    #[test]
+    fn the_lamp_takes_the_loudest_level_of_what_is_wrong() {
+        // A meeting holds only the saver: amber.
+        let mut m = model("");
+        let meeting = HoldSnapshot { meeting_soon: true, ..quiet() };
+        reach(&mut m, 900, Station::Saver, meeting);
+        assert_eq!((m.state(), m.lamp().class.as_str()), ("held", "warn"));
+        assert_eq!(m.lamp().alt, "held");
+        // A video at the dark holds the panel lit: red.
+        let mut m = model("[line]\nlock = \"off\"");
+        reach(&mut m, 900, Station::Saver, video());
+        reach(&mut m, 3600, Station::Dark, video());
+        assert_eq!(m.lamp().class, "error");
+        // Your own hold speaks as `hold`, not as the stations it holds.
+        let mut m = model("[lamp]\nhold = \"warn\"");
+        m.step(0, Event::Hold { secs: 3600 });
+        reach(&mut m, 1800, Station::Dark, quiet());
+        assert_eq!(m.lamp().class, "warn");
+        let mut m = model("[lamp]\nhold = \"off\"");
+        m.step(0, Event::Hold { secs: 3600 });
+        assert_eq!(m.lamp().class, "armed");
+        assert_eq!(m.state(), "held");
+    }
+
+    #[test]
+    fn a_running_saver_keeps_its_own_class() {
+        let mut m = model("[line]\ndark = \"off\"");
+        reach(&mut m, 900, Station::Saver, quiet());
+        assert_eq!(m.lamp().class, "saver");
     }
 }

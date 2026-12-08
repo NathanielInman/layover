@@ -43,7 +43,8 @@ window.layover * { font-family: inherit; }
 
 /* ---- the state colors, by the lamp's class ---- */
 .armed, .dark { color: @lo_dim; }
-.held, .loose { color: @lo_held; }
+.held, .loose, .warn { color: @lo_held; }
+.error { color: @lo_bad; }
 .saver { color: @lo_accent; }
 
 /* ---- header ---- */
@@ -57,7 +58,8 @@ window.layover * { font-family: inherit; }
   border-radius: 999px;
   background: alpha(@lo_fg, 0.08);
 }
-.chip.held, .chip.loose { background: alpha(@lo_held, 0.15); }
+.chip.warn { background: alpha(@lo_held, 0.15); }
+.chip.error { background: alpha(@lo_bad, 0.15); }
 .chip.saver { background: alpha(@lo_accent, 0.15); }
 
 .notice { color: @lo_dim; font-size: 11px; }
@@ -113,10 +115,11 @@ window.layover entry > image { color: @lo_dim; }
   padding: 10px 11px;
 }
 .card.loose { border-color: alpha(@lo_held, 0.45); background: alpha(@lo_held, 0.05); }
-.card.held { border-color: alpha(@lo_held, 0.35); }
+.card.warn { border-color: alpha(@lo_held, 0.35); }
+.card.error { border-color: alpha(@lo_bad, 0.45); }
 .card.saver { border-color: alpha(@lo_accent, 0.35); }
 /* A card takes its state's border, not its color: only the headline does. */
-.card.held, .card.saver, .card.loose, .card.armed, .card.dark, .card.off { color: @lo_fg; }
+.card.warn, .card.error, .card.saver, .card.loose, .card.armed, .card.dark, .card.off { color: @lo_fg; }
 .t-label {
   color: @lo_dim;
   font-size: 10px;

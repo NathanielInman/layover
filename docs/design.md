@@ -88,8 +88,8 @@ under it, only once the lock is up. Hyprland says so (`j/locked`); elsewhere
 a program still running after 2 seconds counts. One that ends early, or runs
 for 10 seconds without locking, has failed. While nobody is at the desk a
 failed lock is tried again after 5, 15, 30 and then every 60 seconds; the
-saver stays up meanwhile, the history says it failed, and the lamp stays
-amber until a lock works. A lock that crashes later is started again the same
+saver stays up meanwhile, the history says it failed, and the lamp shows
+`lamp.lock` (red, shipped) until a lock works. A lock that crashes later is started again the same
 way. `line.lock_command`'s program may be a name, a path or `~/...`, and
 `doctor` looks for it exactly as the daemon does.
 
@@ -402,7 +402,8 @@ many minutes and when; a row whose key no longer matches is stale.
 
 ## Config
 
-`[bar]`, `[drawer]` and `[theme]` set where the drawer opens from, its size
+`[lamp]` sets how loudly the lamp shows each thing that keeps a station
+from coming ([the lamp](#the-lamp)). `[bar]`, `[drawer]` and `[theme]` set where the drawer opens from, its size
 and its look; the rest is the idle line, holds, care, power and the saver
 (`hacks`, `skip`, `often`, `antialias`, which defaults to `true`, `images`, the
 picture folder for the picture hacks, and `[saver.immich]`, both empty by
@@ -527,8 +528,8 @@ pointer everywhere: a click on its own monitor closes it and is spent.
 
 Three tabs:
 
-- **Now**: the state in large type in its color (dim armed, amber held,
-  frost saver) with how long the desk has been idle or the hold has left,
+- **Now**: the state in large type in the lamp's color (dim armed, amber
+  warn, red error, frost saver) with how long the desk has been idle or the hold has left,
   the reason, and the rail: the idle line drawn to scale from the last
   input to the dark, a mark at the idle minutes, and under each station its
   time and how long until it comes (or held). Then what holds the line now,
@@ -596,12 +597,33 @@ finds a hack, Escape closes (or leaves a sheet).
 
 | Class | Shown | When |
 | --- | --- | --- |
-| `armed` | dim moon | waiting, nothing held |
-| `held` | amber moon | a station was reached and held, or a manual hold runs |
+| `armed` | dim moon | waiting, and nothing `[lamp]` names is wrong |
+| `warn` | amber moon | waiting or held, and the loudest `[lamp]` level of what is wrong is `warn` |
+| `error` | red moon | waiting or held, and the loudest `[lamp]` level of what is wrong is `error` |
 | `saver` | frost moon | a hack is running |
 | `dark` | dim moon | screens are off |
-| `loose` | amber moon | config is looser than shipped, or something failed: the lock, the saver, a screen that won't stay off, part of the config (the tooltip leads with it) |
 | `off` | nothing | the daemon is not running |
+
+`[lamp]` gives each thing that can be wrong a level, `off`, `warn` or
+`error`, and the lamp takes the loudest of those that hold now:
+
+| Key | Shipped | When |
+| --- | --- | --- |
+| `hold` | `error` | your own hold or Audition runs (it speaks for every station it holds) |
+| `saver` | `warn` | a hold keeps the saver away, `line.saver` is off, or the saver keeps failing |
+| `dark` | `error` | a hold keeps the dark or a still lock screen's dark away, `line.dark` or `line.locked_dark` is off, or a screen keeps waking |
+| `lock` | `error` | a hold keeps the lock away, or the lock failed |
+| `config` | `warn` | part of `layover.toml` can't be used |
+| `loosened` | `off` | any other value looser than shipped |
+
+The rule behind the shipped levels: what keeps only the saver away leaves
+the panel resting soon, so it is amber; what keeps the screens on leaves it
+lit with no end in sight, so it is red. A level below shipped for `hold`,
+`saver` or `dark` is itself looser than shipped. The levels speak only
+while the line waits (`armed` or `held`): a running saver or the dark keeps
+its own class. `alt` carries the state (`armed`, `held`, `saver`, `dark`)
+for a bar that picks icons by it; the tooltip names what is wrong in every
+class.
 
 The text is the Nerd Font moon (md-weather-night, U+F0594) in every state
 but `off`: waybar hides a custom module whose text is empty. Beside it, the

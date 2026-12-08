@@ -12,7 +12,7 @@ quiet, the clock jumps fifteen
 minutes and the saver fades in over everything, the bar too: Night Mail's
 train crosses the hills under a moon that climbs across the sky, then the
 saver hands off through black to Signal Lamps. A nudge of the mouse ends it
-at once. `layover hold 1h` turns Layover's lamp amber with "1h" beside it,
+at once. `layover hold 1h` turns Layover's lamp red with "1h" beside it,
 and its tooltip says why; `layover release` turns it dim again.
 
 The drawer is drawn by `draw_drawer()` in its own coordinates at its real
@@ -54,7 +54,7 @@ ALT = (
     "windows crosses dark hills while the moon climbs across a field of drifting stars and signal lamps scroll "
     "past. It hands off through black to Signal Lamps, soft red, green, amber and frost lamps drifting out of "
     "focus. The mouse moves and the saver is gone at once. In the terminal layover hold 1h turns the lamp "
-    "amber with 1h beside it, its tooltip says held by you for 1h more, and layover release turns it dim again."
+    "red with 1h beside it, its tooltip says held by you for 1h more, and layover release turns it dim again."
 )
 
 
@@ -726,7 +726,7 @@ add(g_speaker(x + 4 + 8 + 7, CY, FROST))
 add(tx(x + 4 + 8 + GW + CW, MID, "35%", BAR_SIZE, FROST))
 
 # The lamps: Roundhouse's green dot, Switchyard's board, Waybill's ring,
-# Layover's moon (dim when armed, amber when held), the do-not-disturb bell.
+# Layover's moon (dim when armed, red while your hold keeps the screens on), the do-not-disturb bell.
 LAMP = 16 + GW
 # Room beside the moon for the minutes left on a hold ("1h").
 COUNT_W = 2 * CW + 4
@@ -746,8 +746,8 @@ LAYOVER_X = cx[3]
 add(g_moon(LAYOVER_X, CY, BAR_DIM))
 group(fade([(HOLD + 0.35, RELEASE + 0.35)], 0.01, 0.01), False)
 add(f'<rect x="{LAYOVER_X - 9}" y="{CY - 10}" width="{18 + COUNT_W}" height="20" fill="{PILL}"/>')
-add(g_moon(LAYOVER_X, CY, AMBER))
-add(tx(LAYOVER_X + 10, MID, "1h", BAR_SIZE, AMBER))
+add(g_moon(LAYOVER_X, CY, RED))
+add(tx(LAYOVER_X + 10, MID, "1h", BAR_SIZE, RED))
 add("</g>")
 add(g_bell(cx[4], CY, BAR_DIM))
 

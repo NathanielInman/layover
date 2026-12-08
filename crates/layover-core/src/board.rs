@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
     pub lamp: Lamp,
-    /// `armed`, `held`, `saver`, `dark` or `loose`: the lamp's class.
+    /// `armed`, `held`, `saver` or `dark`: where the line is. The lamp's
+    /// class says how much is wrong.
     pub state: String,
     /// The state in a word or two: "Armed", "Held", "Saver running".
     pub headline: String,

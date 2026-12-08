@@ -14,7 +14,7 @@ use gtk::{gdk, glib};
 use gtk4_layer_shell::{Edge as LsEdge, Layer, LayerShell};
 use layover_core::board::{BoardEvent, Snapshot};
 use layover_core::config::Config;
-use layover_core::lamp::MOON;
+use layover_core::lamp::{Lamp, MOON};
 use layover_core::paths;
 use layover_core::protocol::Request;
 use layover_core::thumbs::Shot;
@@ -108,7 +108,7 @@ fn find_monitor(name: &str) -> Option<gdk::Monitor> {
 }
 
 fn set_state_class(w: &impl IsA<gtk::Widget>, state: &str) {
-    for c in ["armed", "held", "saver", "dark", "loose", "off"] {
+    for c in ["armed", "held", "saver", "dark", "warn", "error", "off"] {
         w.remove_css_class(c);
     }
     w.add_css_class(state);
@@ -157,9 +157,17 @@ pub(crate) fn set_picked(b: &gtk::Button, on: bool) {
 
 /// The snapshot as the drawer shows it without a daemon: nothing runs and
 /// nothing holds, and what it last knew of the hacks and the day stays.
+/// The color a snapshot is drawn in: the lamp's class (`armed`, `warn`,
+/// `error`, `saver`, `dark` or `off`), which says how much is wrong, where
+/// the state only says where the line is.
+fn tone(s: &Snapshot) -> &str {
+    if s.lamp.class.is_empty() { &s.state } else { &s.lamp.class }
+}
+
 fn without_daemon(last: Option<Snapshot>) -> Snapshot {
     let last = last.unwrap_or_default();
     Snapshot {
+        lamp: Lamp::off(),
         state: "off".into(),
         headline: "Not running".into(),
         reason: format!("{NOT_RUNNING} `layover daemon` starts it."),
@@ -730,8 +738,8 @@ impl Drawer {
             Some(s) if self.online.get() => s,
             last => without_daemon(last),
         };
-        set_state_class(&self.lamp, &snap.state);
-        set_state_class(&self.chip, &snap.state);
+        set_state_class(&self.lamp, tone(&snap));
+        set_state_class(&self.chip, tone(&snap));
         self.chip.set_label(&snap.state);
         self.sub.set_label(&snap.summary);
         for (t, b) in &self.tabs {
@@ -837,13 +845,13 @@ impl Drawer {
     fn render_now(self: &Rc<Self>, s: &Snapshot) {
         let card = gtk::Box::new(gtk::Orientation::Vertical, 6);
         card.add_css_class("card");
-        card.add_css_class(&s.state);
+        card.add_css_class(tone(s));
         card.append(&label("THE IDLE LINE", &["t-label"]));
         let head = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-        head.append(&label(&s.headline, &["big", &s.state]));
+        head.append(&label(&s.headline, &["big", tone(s)]));
         let aside = match (s.hold_mins, s.state.as_str()) {
             (Some(m), _) => format!("for {}", mins(m)),
-            (None, "armed" | "loose") if s.idle_mins > 0 => format!("idle {}", mins(s.idle_mins)),
+            (None, "armed") if s.idle_mins > 0 => format!("idle {}", mins(s.idle_mins)),
             _ => String::new(),
         };
         if !aside.is_empty() {
@@ -865,7 +873,7 @@ impl Drawer {
             card.append(&label(&format!("Showing {h}"), &["showing"]));
         }
         if s.state != "off" {
-            let counting = matches!(s.state.as_str(), "armed" | "loose" | "saver");
+            let counting = matches!(s.state.as_str(), "armed" | "saver");
             let rail = crate::rail::Rail::new(&s.rail, s.idle_mins, counting, s.state == "held");
             rail.set_margin_top(6);
             card.append(&rail);
@@ -905,10 +913,10 @@ impl Drawer {
     /// from the lamp.
     fn render_menu(self: &Rc<Self>, s: &Snapshot) {
         let head = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        head.append(&label(&s.headline, &["menu-state", &s.state]));
+        head.append(&label(&s.headline, &["menu-state", tone(s)]));
         let aside = match (s.hold_mins, s.rail.saver) {
             (Some(m), _) => format!("{} left", mins(m)),
-            (None, Some(at)) if matches!(s.state.as_str(), "armed" | "loose") => {
+            (None, Some(at)) if s.state == "armed" => {
                 format!("saver in {}", mins(at.saturating_sub(s.idle_mins)))
             }
             _ => String::new(),

@@ -20,6 +20,7 @@ pub struct Config {
     pub care: Care,
     pub power: Power,
     pub saver: Saver,
+    pub lamp: LampLevels,
     pub bar: Bar,
     pub drawer: Drawer,
     pub theme: Theme,
@@ -404,6 +405,72 @@ impl Saver {
     }
 }
 
+/// How loudly the lamp shows something: not at all (the moon stays dim and
+/// the tooltip still says it), amber, or red.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Level {
+    Off,
+    Warn,
+    Error,
+}
+
+impl Level {
+    /// The lamp's class at this level, `None` for off.
+    pub fn class(self) -> Option<&'static str> {
+        match self {
+            Level::Off => None,
+            Level::Warn => Some("warn"),
+            Level::Error => Some("error"),
+        }
+    }
+
+    fn word(self) -> &'static str {
+        match self {
+            Level::Off => "off",
+            Level::Warn => "warn",
+            Level::Error => "error",
+        }
+    }
+}
+
+/// What turns the moon amber (`warn`) or red (`error`) while the line waits.
+/// Shipped: whatever stops the screens turning off is red, whatever stops
+/// only the saver is amber.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LampLevels {
+    /// Your own hold (`layover hold`, the drawer, the quick menu) or
+    /// Audition: nothing on the line runs until it ends.
+    pub hold: Level,
+    /// The saver doesn't come: something holds it, `line.saver` is off, or
+    /// it keeps failing to run.
+    pub saver: Level,
+    /// The screens don't turn off: something holds the dark or a still lock
+    /// screen, `line.dark` or `line.locked_dark` is off, or a screen keeps
+    /// turning itself back on.
+    pub dark: Level,
+    /// The lock doesn't come up: something holds it, or it failed.
+    pub lock: Level,
+    /// Part of layover.toml can't be used.
+    pub config: Level,
+    /// Any other value looser than shipped (`layover check` lists them).
+    pub loosened: Level,
+}
+
+impl Default for LampLevels {
+    fn default() -> Self {
+        LampLevels {
+            hold: Level::Error,
+            saver: Level::Warn,
+            dark: Level::Error,
+            lock: Level::Error,
+            config: Level::Warn,
+            loosened: Level::Off,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Bar {
@@ -774,6 +841,37 @@ impl Config {
                 concern: Concern::Panel,
                 why: "While audio plays, the desktop sits still on the panel instead of a hack.",
             });
+        }
+
+        for (key, v, sh, why) in [
+            (
+                "lamp.hold",
+                self.lamp.hold,
+                d.lamp.hold,
+                "A hold you forgot about keeps the desktop lit without the lamp saying so as loudly.",
+            ),
+            (
+                "lamp.saver",
+                self.lamp.saver,
+                d.lamp.saver,
+                "The lamp says less when the saver won't come and the desktop sits still on the panel.",
+            ),
+            (
+                "lamp.dark",
+                self.lamp.dark,
+                d.lamp.dark,
+                "The lamp says less when the screens won't turn off and the panel never rests.",
+            ),
+        ] {
+            if v < sh {
+                out.push(Loosened {
+                    key,
+                    value: v.word().into(),
+                    shipped: sh.word().into(),
+                    concern: Concern::Panel,
+                    why,
+                });
+            }
         }
 
         if !self.feeds.cheap && d.feeds.cheap {
