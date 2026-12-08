@@ -239,9 +239,9 @@ a few minutes, a 20 second Preview and its wear numbers against your budget.
 hack on the screen itself: arrows step, `k` keeps one or leaves it out, `s`
 stars it, Escape ends it. **History** shows today as a strip (armed, saver,
 held, dark) and the last 50 things the line did, with the time and why; a
-saver run shows the hacks it showed. Keys: `1` to `3`, `n` start, `h` hold,
-`+` and `-` lengthen or shorten a hold, `r` release, `/` find a hack,
-Escape. It looks like every other drawer of the suite; restyle them all in
+saver run shows the hacks it showed. Keys: Tab or `1` to `3` for the tabs,
+`n` start, `h` hold, `+` and `-` lengthen or shorten a hold, `r` release,
+`/` find a hack, and Escape steps back, then closes. It looks like every other drawer of the suite; restyle them all in
 `~/.config/bar-anchor/style.css`, or Layover's alone in
 `~/.config/layover/style.css`.
 

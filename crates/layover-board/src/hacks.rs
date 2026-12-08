@@ -6,9 +6,10 @@
 //! The gallery and the open sheet are built once and then updated in place:
 //! a star or a switch must not lose focus or decode a picture again.
 
-use crate::drawer::{Board, Msg, clear, label, name, set_picked, wrapped};
+use crate::drawer::{Board, Msg, name, set_picked};
 use crate::job::{Job, Pace};
 use crate::thumbs::{self, Plays};
+use bar_anchor::widgets::{self, Status, clear, label, set_status, wrapped};
 use gtk::glib;
 use gtk::prelude::*;
 use layover_core::board::{HackView, Snapshot};
@@ -402,7 +403,7 @@ impl Board {
 
         let list = gtk::Box::new(gtk::Orientation::Vertical, 8);
         root.append(&list);
-        let none = label("No hack matches.", &["dim", "empty"]);
+        let none = widgets::empty("No hack matches.");
         none.set_visible(false);
         root.append(&none);
 
@@ -833,9 +834,9 @@ impl Board {
         let showing = label("ON SCREEN", &["showing"]);
         title.append(&showing);
         head.append(&title);
-        head.append(&wrapped(&h.about, &["reason"]));
+        head.append(&wrapped(&h.about, &["reason"], None));
         if !h.credit.is_empty() {
-            head.append(&wrapped(&h.credit, &["about"]));
+            head.append(&wrapped(&h.credit, &["about"], None));
         }
         root.append(&head);
 
@@ -880,7 +881,7 @@ impl Board {
             weights.push((weight, b));
         }
         card.append(&seg);
-        let odds = wrapped("", &["reason"]);
+        let odds = wrapped("", &["reason"], None);
         card.append(&odds);
 
         // Both rows are buttons: the first is the wide one.
@@ -969,7 +970,7 @@ impl Board {
         ui.pin.set_sensitive(online && !next);
     }
 
-    fn close_sheet(self: &Rc<Self>) {
+    pub(crate) fn close_sheet(self: &Rc<Self>) {
         let from = self.sheet.replace(None);
         self.render();
         // Back where it was opened from, also for the scroll.
@@ -980,11 +981,12 @@ impl Board {
         }
     }
 
-    /// Escape and the arrows on a sheet. True when the key was used.
+    /// Backspace, the arrows and the letters on a sheet (Escape steps back
+    /// through the shared keys). True when the key was used.
     pub(crate) fn sheet_key(self: &Rc<Self>, key: gtk::gdk::Key) -> bool {
         let Some(id) = self.sheet.borrow().clone() else { return false };
         match key {
-            gtk::gdk::Key::Escape | gtk::gdk::Key::BackSpace => self.close_sheet(),
+            gtk::gdk::Key::BackSpace => self.close_sheet(),
             gtk::gdk::Key::Left => self.step_sheet(-1),
             gtk::gdk::Key::Right => self.step_sheet(1),
             gtk::gdk::Key::p => self.preview(&id),
@@ -1029,11 +1031,13 @@ impl Board {
                         crate::drawer::local_time(at)
                     ),
                     &["dim", "small"],
+                    None,
                 ));
                 if verdict == Some(Verdict::Stale) {
                     card.append(&wrapped(
                         "The hack, the care pass or your budget changed since, so these numbers no longer say whether it passes.",
                         &["dim", "small"],
+                        None,
                     ));
                 }
                 let dwell_budget = care.max_dwell.0.as_secs_f32();
@@ -1076,7 +1080,7 @@ impl Board {
                     ),
                 ));
                 for f in &r.failures {
-                    card.append(&wrapped(f, &["why"]));
+                    card.append(&wrapped(f, &["why"], None));
                 }
                 let heat = paths::heat_map(&h.id);
                 if heat.exists() {
@@ -1099,12 +1103,14 @@ impl Board {
                     card.append(&wrapped(
                         "Where the light lands over the run. Even is good.",
                         &["dim", "small"],
+                        None,
                     ));
                 }
             }
             None => card.append(&wrapped(
                 "Not measured yet. The build tests every hack against the shipped budget; Measure tests it against yours.",
                 &["dim", "small"],
+                None,
             )),
         }
     }
@@ -1141,18 +1147,9 @@ fn meter(name: &str, used: f32, text: &str) -> gtk::Box {
     let n = label(name, &["meter-name"]);
     n.set_width_chars(13);
     row.append(&n);
-    let bar = gtk::LevelBar::for_interval(0.0, 1.0);
-    bar.add_css_class("meter");
-    bar.add_css_class("go");
-    bar.set_value(used.clamp(0.0, 1.0) as f64);
+    let bar = widgets::meter(used as f64, used > 1.0);
+    set_status(&bar, Status::Go);
     bar.set_hexpand(true);
-    bar.set_valign(gtk::Align::Center);
-    bar.remove_offset_value(Some(gtk::LEVEL_BAR_OFFSET_LOW));
-    bar.remove_offset_value(Some(gtk::LEVEL_BAR_OFFSET_HIGH));
-    bar.remove_offset_value(Some(gtk::LEVEL_BAR_OFFSET_FULL));
-    if used > 1.0 {
-        bar.add_css_class("over");
-    }
     bar.update_property(&[
         gtk::accessible::Property::Label(name),
         gtk::accessible::Property::ValueText(text),

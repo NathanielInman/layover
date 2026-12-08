@@ -7,8 +7,11 @@ use crate::linux::{NOT_RUNNING, load_config};
 use crate::thumbs::Plays;
 use bar_anchor::Anchor;
 use bar_anchor::drawer::{Close, Drawer, Options, ToggleAction};
+use bar_anchor::keys::{self, Nav, NavKeys, Press};
 use bar_anchor::link::Link;
-use bar_anchor::widgets::{Status, set_status};
+use bar_anchor::widgets::{
+    Footer, Header, Notice, Status, Tabs, Tone, clear, key_badge, label, wrapped,
+};
 use gtk::prelude::*;
 use gtk::{gdk, glib};
 use layover_core::board::{BoardEvent, Snapshot};
@@ -66,36 +69,10 @@ type MenuAction = Box<dyn Fn(&Rc<Board>)>;
 /// The quick menu's width.
 const MENU_WIDTH: f64 = 300.0;
 
-/// How long a notice stays.
-const NOTICE_FOR: Duration = Duration::from_secs(4);
-/// How long an error stays.
-const ERROR_FOR: Duration = Duration::from_secs(8);
 /// Simulated minutes a hack is measured for.
 const MEASURE_MINUTES: &str = "60";
 /// How long `Preview` shows a hack.
 const PREVIEW: &str = "20s";
-
-pub(crate) fn label(text: &str, classes: &[&str]) -> gtk::Label {
-    let l = gtk::Label::new(Some(text));
-    l.set_xalign(0.0);
-    for c in classes {
-        l.add_css_class(c);
-    }
-    l
-}
-
-pub(crate) fn wrapped(text: &str, classes: &[&str]) -> gtk::Label {
-    let l = label(text, classes);
-    l.set_wrap(true);
-    l.set_wrap_mode(gtk::pango::WrapMode::WordChar);
-    l
-}
-
-pub(crate) fn clear(b: &gtk::Box) {
-    while let Some(c) = b.first_child() {
-        b.remove(&c);
-    }
-}
 
 /// `layover` next to `layover-board`, else on PATH.
 pub(crate) fn layover_exe() -> std::ffi::OsString {
@@ -194,11 +171,9 @@ pub struct Board {
     pub(crate) snap: RefCell<Option<Snapshot>>,
     pub(crate) cfg: RefCell<Config>,
     tab: Cell<Tab>,
-    tabs: Vec<(Tab, gtk::Button)>,
-    lamp: gtk::Label,
-    sub: gtk::Label,
-    chip: gtk::Label,
-    notice: gtk::Label,
+    tabs: Tabs<Tab>,
+    header: Header,
+    notice: Notice,
     pub(crate) content: gtk::Box,
     pub(crate) wear: RefCell<Option<WearCache>>,
     pub(crate) measure: RefCell<Option<Measure>>,
@@ -207,8 +182,6 @@ pub struct Board {
     /// Weights asked for and not answered yet, by hack: the request's
     /// number and what it asks.
     pub(crate) pending: RefCell<HashMap<String, (u32, layover_core::config::Weight)>>,
-    message: RefCell<Option<(String, bool)>>,
-    message_timer: RefCell<Option<glib::SourceId>>,
     /// What the content was last drawn from: a render that would draw the
     /// same thing leaves it (and its scroll, focus and hover) alone.
     rendered: RefCell<String>,
@@ -235,48 +208,16 @@ pub struct Board {
 impl Board {
     pub fn new(app: &gtk::Application, tx: async_channel::Sender<Msg>, layer: bool) -> Rc<Board> {
         let cfg = load_config();
-        let lamp = glyph(MOON, &["lamp", "idle"]);
-        lamp.set_valign(gtk::Align::Center);
-        let brand = label("LAYOVER", &["brand"]);
-        let sub = label("", &["sub"]);
-        sub.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        let who = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        who.append(&brand);
-        who.append(&sub);
-        who.set_hexpand(true);
-        let chip = label("armed", &["chip", "idle"]);
-        chip.set_valign(gtk::Align::Center);
-        let header = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-        header.add_css_class("header");
-        header.append(&lamp);
-        header.append(&who);
-        header.append(&chip);
+        let header = Header::new("LAYOVER");
+        header.lamp.set_text(MOON);
+        header.set_tone(Status::Idle, "armed");
 
-        let notice = gtk::Label::builder()
-            .accessible_role(gtk::AccessibleRole::Alert)
-            .xalign(0.0)
-            .wrap(true)
-            .wrap_mode(gtk::pango::WrapMode::WordChar)
-            .css_classes(["notice"])
-            .visible(false)
-            .build();
+        let notice = Notice::new();
+        notice.widget().set_accessible_role(gtk::AccessibleRole::Alert);
 
-        let tabrow =
-            gtk::Box::builder().accessible_role(gtk::AccessibleRole::TabList).spacing(6).build();
-        tabrow.add_css_class("tabs");
-        tabrow.set_homogeneous(true);
-        let tabs: Vec<(Tab, gtk::Button)> = Tab::ALL
-            .iter()
-            .map(|t| {
-                let b = gtk::Button::builder()
-                    .label(t.label())
-                    .accessible_role(gtk::AccessibleRole::Tab)
-                    .focus_on_click(false)
-                    .build();
-                tabrow.append(&b);
-                (*t, b)
-            })
-            .collect();
+        let items: Vec<(Tab, &str)> = Tab::ALL.iter().map(|t| (*t, t.label())).collect();
+        let tabs = Tabs::new(&items, false);
+        tabs.select(Tab::Now);
 
         let content = gtk::Box::new(gtk::Orientation::Vertical, 10);
         let scroll = gtk::ScrolledWindow::new();
@@ -284,18 +225,22 @@ impl Board {
         scroll.set_propagate_natural_height(true);
         scroll.set_child(Some(&content));
 
-        let foot = label(
-            "1-3 tabs \u{b7} n start \u{b7} h hold \u{b7} + \u{2212} longer/shorter \u{b7} r release \u{b7} Esc",
-            &["footer"],
-        );
-        foot.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        let foot = Footer::new();
+        foot.set_hints(&[
+            ("1-3", "tabs"),
+            ("n", "start"),
+            ("h", "hold"),
+            ("+\u{2212}", "15m"),
+            ("r", "release"),
+            ("Esc", ""),
+        ]);
         let panel = gtk::Box::new(gtk::Orientation::Vertical, 12);
         panel.add_css_class("panel");
-        panel.append(&header);
-        panel.append(&notice);
-        panel.append(&tabrow);
+        panel.append(&header.root);
+        panel.append(notice.widget());
+        panel.append(tabs.widget());
         panel.append(&scroll);
-        panel.append(&foot);
+        panel.append(foot.widget());
 
         let mut options = Options::new("layover", "Layover");
         // A screenshot draws into a plain window with room for the panel,
@@ -314,18 +259,19 @@ impl Board {
             snap: RefCell::new(None),
             cfg: RefCell::new(cfg),
             tab: Cell::new(Tab::Now),
+            chrome: vec![
+                header.root.clone().upcast(),
+                tabs.widget().clone(),
+                foot.widget().clone().upcast(),
+            ],
             tabs,
-            lamp,
-            sub,
-            chip,
+            header,
             notice,
             content,
             wear: RefCell::new(WearCache::load(&paths::wear_cache())),
             measure: RefCell::new(None),
             online: Cell::new(false),
             pending: RefCell::default(),
-            message: RefCell::new(None),
-            message_timer: RefCell::new(None),
             rendered: RefCell::new(String::new()),
             thumbs: crate::thumbs::Store::new(),
             thumbs_started: Cell::new(false),
@@ -339,7 +285,6 @@ impl Board {
             hacks_rows: Cell::new(false),
             sheet: RefCell::new(None),
             menu: Cell::new(false),
-            chrome: vec![header.upcast(), tabrow.upcast(), foot.upcast()],
         });
         d.connect();
         d
@@ -350,22 +295,17 @@ impl Board {
     }
 
     fn connect(self: &Rc<Self>) {
-        for (tab, b) in &self.tabs {
-            let w = Rc::downgrade(self);
-            let tab = *tab;
-            b.connect_clicked(move |_| {
-                if let Some(d) = w.upgrade() {
-                    d.set_tab(tab);
-                }
-            });
-        }
-        let keys = gtk::EventControllerKey::new();
         let w = Rc::downgrade(self);
-        keys.connect_key_pressed(move |_, key, _, _| {
-            let Some(d) = w.upgrade() else { return glib::Propagation::Proceed };
-            d.key(key)
+        self.tabs.connect_selected(move |tab| {
+            if let Some(d) = w.upgrade() {
+                d.set_tab(tab);
+            }
         });
-        self.window().add_controller(keys);
+        let w = Rc::downgrade(self);
+        keys::attach(self.window(), move |press| {
+            let Some(d) = w.upgrade() else { return glib::Propagation::Proceed };
+            d.key(press)
+        });
         // Another desktop shape makes every picture stale: draw them again
         // the next time the gallery is up.
         if let Some(display) = gdk::Display::default() {
@@ -509,67 +449,99 @@ impl Board {
         });
     }
 
+    /// Says `text` once the drawer is open, for longer when it is an
+    /// error.
     pub(crate) fn flash(self: &Rc<Self>, text: String, error: bool) {
-        *self.message.borrow_mut() = Some((text, error));
-        if let Some(id) = self.message_timer.borrow_mut().take() {
-            id.remove();
-        }
-        // While hidden it waits: the time starts once it is seen.
-        if self.drawer.is_open() {
-            self.time_notice(error);
-        }
-        self.render_notice();
+        let tone = if error { Tone::Error } else { Tone::Info };
+        self.notice.flash(&text, tone, tone.lasts());
     }
 
     /// What it says is about a daemon that has gone, or has come back.
     fn drop_notice(&self) {
-        if let Some(id) = self.message_timer.borrow_mut().take() {
-            id.remove();
-        }
-        self.message.borrow_mut().take();
+        self.notice.end_flash();
         self.render_notice();
     }
 
-    /// Starts the notice's time.
-    fn time_notice(self: &Rc<Self>, error: bool) {
-        let w = Rc::downgrade(self);
-        let stays = if error { ERROR_FOR } else { NOTICE_FOR };
-        let id = glib::timeout_add_local_once(stays, move || {
-            let Some(d) = w.upgrade() else { return };
-            d.message_timer.borrow_mut().take();
-            d.message.borrow_mut().take();
-            d.render_notice();
+    /// The banner while the daemon is away.
+    fn render_notice(&self) {
+        let offline = (!self.online.get() && !self.shooting.get()).then(|| {
+            let kept = if self.snap.borrow().is_some() {
+                " The hacks and history here are from before it stopped."
+            } else {
+                ""
+            };
+            format!("{NOT_RUNNING}{kept} Changes work again once it is back.")
         });
-        *self.message_timer.borrow_mut() = Some(id);
+        self.notice.set_offline(offline.as_deref());
     }
 
-    fn render_notice(&self) {
-        let offline = || {
-            (!self.online.get() && !self.shooting.get()).then(|| {
-                let kept = if self.snap.borrow().is_some() {
-                    " The hacks and history here are from before it stopped."
-                } else {
-                    ""
-                };
-                (format!("{NOT_RUNNING}{kept} Changes work again once it is back."), true)
-            })
-        };
-        let msg = self.message.borrow().clone().or_else(offline);
-        self.notice.set_visible(msg.is_some());
-        if let Some((text, error)) = msg {
-            self.notice.set_label(&text);
-            if error {
-                self.notice.add_css_class("error");
-            } else {
-                self.notice.remove_css_class("error");
-            }
+    /// What the shared keys mean here: three tabs (none in the quick
+    /// menu), the hacks' search on the gallery, and a sheet or a search to
+    /// step back from.
+    fn nav_keys(&self) -> NavKeys {
+        let gallery =
+            !self.menu.get() && self.tab.get() == Tab::Hacks && self.sheet.borrow().is_none();
+        let searching = gallery && self.search_active();
+        NavKeys {
+            tabs: if self.menu.get() { 0 } else { self.tabs.count() },
+            filter: gallery,
+            nested: searching
+                || (!self.menu.get()
+                    && self.tab.get() == Tab::Hacks
+                    && self.sheet.borrow().is_some()),
+            typing: false,
         }
     }
 
-    fn key(self: &Rc<Self>, key: gdk::Key) -> glib::Propagation {
+    /// The hacks' search has the focus or text in it.
+    fn search_active(&self) -> bool {
+        self.hacks_ui
+            .borrow()
+            .as_ref()
+            .is_some_and(|ui| ui.search.has_focus() || !ui.search.text().is_empty())
+    }
+
+    /// A key, by the convention every drawer shares (`bar_anchor::keys`):
+    /// Esc steps back then closes, Tab, Shift+Tab and 1-3 switch tabs, `/`
+    /// finds a hack, and the letters are Layover's own.
+    fn key(self: &Rc<Self>, press: Press) -> glib::Propagation {
+        if let Some(nav) = press.nav(self.nav_keys()) {
+            match nav {
+                Nav::Close => self.close(Close::Escape),
+                Nav::Back if self.search_active() => {
+                    if let Some(ui) = self.hacks_ui.borrow().as_ref() {
+                        ui.search.set_text("");
+                    }
+                    GtkWindowExt::set_focus(self.window(), None::<&gtk::Widget>);
+                }
+                Nav::Back => self.close_sheet(),
+                Nav::Tab(i) => {
+                    if let Some(t) = self.tabs.nth(i) {
+                        self.set_tab(t);
+                    }
+                }
+                Nav::NextTab | Nav::PrevTab => {
+                    let by = if nav == Nav::NextTab { 1 } else { -1 };
+                    if let Some(t) = self.tabs.step(by) {
+                        self.set_tab(t);
+                    }
+                }
+                Nav::Filter => {
+                    if let Some(ui) = self.hacks_ui.borrow().as_ref() {
+                        ui.search.grab_focus();
+                    }
+                }
+            }
+            return glib::Propagation::Stop;
+        }
+        // Letters are fresh presses only (`keys::attach` drops repeats);
+        // nothing here may act on a key typed into the search.
+        if press.in_entry {
+            return glib::Propagation::Proceed;
+        }
+        let key = press.key;
         if self.menu.get() {
             match key {
-                gdk::Key::Escape => self.close(Close::Escape),
                 gdk::Key::n => self.start_now(),
                 gdk::Key::a => self.audition(None),
                 gdk::Key::o => self.show(None),
@@ -584,15 +556,6 @@ impl Board {
         }
         match key {
             gdk::Key::a if self.tab.get() == Tab::Hacks => self.audition(None),
-            gdk::Key::slash if self.tab.get() == Tab::Hacks => {
-                if let Some(ui) = self.hacks_ui.borrow().as_ref() {
-                    ui.search.grab_focus();
-                }
-            }
-            gdk::Key::Escape => self.close(Close::Escape),
-            gdk::Key::_1 => self.set_tab(Tab::Now),
-            gdk::Key::_2 => self.set_tab(Tab::Hacks),
-            gdk::Key::_3 => self.set_tab(Tab::History),
             gdk::Key::n => self.start_now(),
             gdk::Key::h => self.send(Request::Hold { secs: 3600 }),
             gdk::Key::plus | gdk::Key::equal | gdk::Key::KP_Add => {
@@ -680,26 +643,10 @@ impl Board {
             Some(s) if self.online.get() => s,
             last => without_daemon(last),
         };
-        set_status(&self.lamp, status(&snap));
-        set_status(&self.chip, status(&snap));
-        self.chip.set_label(&snap.state);
-        self.sub.set_label(&snap.summary);
-        for (t, b) in &self.tabs {
-            let on = *t == self.tab.get();
-            if on {
-                b.add_css_class("active");
-            } else {
-                b.remove_css_class("active");
-            }
-            b.update_state(&[gtk::accessible::State::Selected(Some(on))]);
-        }
+        self.header.set_tone(status(&snap), &snap.state);
+        self.header.set_sub(&snap.summary);
+        self.tabs.select(self.tab.get());
         name(&self.content, self.tab.get().label());
-        let waiting = self.message.borrow().as_ref().map(|(_, error)| *error);
-        if let Some(error) = waiting
-            && self.message_timer.borrow().is_none()
-        {
-            self.time_notice(error);
-        }
         self.render_notice();
         // Each tab redraws only for what it shows: the gallery must not
         // jump each minute the idle count moves.
@@ -802,13 +749,14 @@ impl Board {
             head.append(&a);
         }
         card.append(&head);
-        card.append(&wrapped(&s.reason, &["reason"]));
+        card.append(&wrapped(&s.reason, &["reason"], None));
         if let Some(why) = &s.cheap {
             card.append(&wrapped(
                 &format!(
                     "Cheap mode: {why}. The saver draws at half rate, half size and three quarters of the brightness."
                 ),
                 &["cheap"],
+                None,
             ));
         }
         if let Some(h) = &s.hack {
@@ -844,8 +792,9 @@ impl Board {
                 loose.append(&wrapped(
                     &format!("{} = {} (shipped {})", l.key, l.value, l.shipped),
                     &["key"],
+                    None,
                 ));
-                loose.append(&wrapped(&l.why, &["why"]));
+                loose.append(&wrapped(&l.why, &["why"], None));
             }
             self.content.append(&loose);
         }
@@ -889,7 +838,7 @@ impl Board {
             let t = label(text, &[]);
             t.set_hexpand(true);
             row.append(&t);
-            row.append(&label(key, &["badge", "key"]));
+            row.append(&key_badge(key));
             b.set_child(Some(&row));
             b.set_widget_name(&format!("do-menu-{key}"));
             name(&b, text);
@@ -930,8 +879,8 @@ impl Board {
             row.append(&dot);
             let text = gtk::Box::new(gtk::Orientation::Vertical, 1);
             text.set_hexpand(true);
-            text.append(&wrapped(&h.what, &["hold-what"]));
-            text.append(&wrapped(&h.effect, &["why"]));
+            text.append(&wrapped(&h.what, &["hold-what"], None));
+            text.append(&wrapped(&h.effect, &["why"], None));
             row.append(&text);
             if h.mine {
                 let b = gtk::Button::with_label("Release");
@@ -1008,6 +957,7 @@ impl Board {
         card.append(&wrapped(
             "Each hands off after its turn (text sooner), then the screens go dark.",
             &["dim", "small"],
+            None,
         ));
         let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         buttons.add_css_class("actions");
@@ -1086,6 +1036,7 @@ impl Board {
             card.append(&wrapped(
                 "Nothing yet. Every saver, hold, lock and screens off shows up here with why.",
                 &["dim"],
+                None,
             ));
             self.content.append(&card);
             return;
@@ -1099,9 +1050,9 @@ impl Board {
             row.append(&time);
             let text = gtk::Box::new(gtk::Orientation::Vertical, 1);
             text.set_hexpand(true);
-            text.append(&wrapped(&e.what, &["hist-what"]));
+            text.append(&wrapped(&e.what, &["hist-what"], None));
             if !e.why.is_empty() {
-                text.append(&wrapped(&e.why, &["hist-why"]));
+                text.append(&wrapped(&e.why, &["hist-why"], None));
             }
             if !e.hacks.is_empty() {
                 let film = gtk::Box::new(gtk::Orientation::Horizontal, 3);

@@ -569,7 +569,7 @@ Three tabs:
   (closes the drawer and runs `layover saver --hack <id> --for 20s`), Play it
   next time (`layover next <id>`), and its
   wear numbers as bars against your budget with the heat map. Arrows step
-  through sheets, `p` previews and Escape goes back to the gallery.
+  through sheets, `p` previews and Escape or Backspace goes back to the gallery.
 - **History**: today as a strip from midnight, each stretch in its state's
   color (armed, saver, held, dark) with a mark at now and the minutes of
   saver, held and dark, kept for two days from the lamp's changes since the
@@ -593,9 +593,13 @@ the rail and the day strip describe what they draw. Text keeps 4.5:1 on
 everything it sits on: bar-anchor's palette is held to it by its tests, and
 the drawer's own colors are its tokens.
 
-Keys: `1` to `3` pick a tab, `n` starts the saver, `h` holds for an hour,
-`+` and `-` lengthen or shorten a hold by 15 minutes, `r` releases, `/`
-finds a hack, Escape closes (or leaves a sheet).
+Keys follow the convention every drawer shares (`bar_anchor::keys`): Escape
+steps back (out of the search, then out of a sheet) and then closes, Tab,
+Shift+Tab and `1` to `3` pick a tab, and `/` finds a hack. Layover's own:
+`n` starts the saver, `h` holds for an hour, `+` and `-` lengthen or shorten
+a hold by 15 minutes, `r` releases, and on the Hacks tab `a` auditions. A
+letter never acts with Ctrl, Alt or Super held, nor again while it is held
+down. The footer lists them.
 
 ### The lamp
 
