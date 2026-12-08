@@ -34,9 +34,10 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  PKG_CONFIG_PATH: /usr/local/lib/x86_64-linux-gnu/pkgconfig:/usr/local/lib/pkgconfig
 
-# Actions are pinned by commit: a tag can be moved, a commit can't.
+# Actions are pinned by commit: a tag can be moved, a commit can't. The
+# exception is bar-anchor's, by its release tag: it is the suite's own, and
+# every drawer app moves to its next tag together.
 jobs:
   lint:
     name: format and clippy
@@ -67,11 +68,9 @@ jobs:
           PY
       - name: Format
         run: cargo fmt --all -- --check
+      # GTK4 and gtk4-layer-shell, built from source, for the drawer.
       - name: Libraries
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwayland-dev
-          .github/scripts/gtk4-layer-shell.sh
+        uses: NathanielInman/bar-anchor/.github/actions/gtk4-layer-shell@v0.4.0
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
@@ -91,10 +90,9 @@ jobs:
       # Vulkan adapter; GTK4 and gtk4-layer-shell, built from source, for the
       # drawer.
       - name: Libraries
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwayland-dev mesa-vulkan-drivers libvulkan1
-          .github/scripts/gtk4-layer-shell.sh
+        uses: NathanielInman/bar-anchor/.github/actions/gtk4-layer-shell@v0.4.0
+        with:
+          packages: mesa-vulkan-drivers libvulkan1
       - name: Build
         run: cargo build --workspace --locked
       # Everything but the hacks' own wear, which the wear job has.
@@ -154,10 +152,7 @@ jobs:
           toolchain: ${{ steps.msrv.outputs.version }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Libraries
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwayland-dev
-          .github/scripts/gtk4-layer-shell.sh
+        uses: NathanielInman/bar-anchor/.github/actions/gtk4-layer-shell@v0.4.0
       - name: Check
         run: cargo check --workspace --all-targets --locked
 
