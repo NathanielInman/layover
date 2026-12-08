@@ -517,8 +517,8 @@ and niri the anchor comes from waybar's config, as in Tannoy; elsewhere, or
 with `--center`, it opens centered. It has the look every drawer of the
 suite shares (`bar_anchor::look`): the shared palette and stylesheet, then
 `~/.config/bar-anchor/style.css` (every drawer) and
-`~/.config/layover/style.css` (this one) on top, read when the drawer
-starts. `theme.font` sets its font.
+`~/.config/layover/style.css` (this one) on top; an edit to either shows
+at once. `theme.font` sets its font.
 
 Escape closes the drawer. So does a click anywhere outside the panel, on any
 monitor, and it still lands where it was aimed (`bar_anchor::outside`). The

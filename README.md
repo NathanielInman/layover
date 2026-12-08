@@ -241,9 +241,10 @@ stars it, Escape ends it. **History** shows today as a strip (armed, saver,
 held, dark) and the last 50 things the line did, with the time and why; a
 saver run shows the hacks it showed. Keys: Tab or `1` to `3` for the tabs,
 `n` start, `h` hold, `+` and `-` lengthen or shorten a hold, `r` release,
-`/` find a hack, and Escape steps back, then closes. It looks like every other drawer of the suite; restyle them all in
+`/` find a hack, and Escape steps back, then closes. It looks like every
+other drawer of the suite; restyle them all in
 `~/.config/bar-anchor/style.css`, or Layover's alone in
-`~/.config/layover/style.css`.
+`~/.config/layover/style.css`. An edit shows at once.
 
 ## Commands
 

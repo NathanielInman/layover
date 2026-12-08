@@ -154,9 +154,6 @@ button.star:checked { color: @ba_caution; background: transparent; }
 .meter-row { font-size: 11.5px; }
 .meter-name { color: @ba_fg; }
 .meter-value { color: @ba_dim; font-feature-settings: "tnum"; }
-/* The base look's `.empty` (an empty list's note) also matches a level
-   bar's empty block and pads it 18px tall. */
-levelbar.meter block.empty { padding: 0; }
 
 /* ---- the now tab ---- */
 .aside { font-size: 12px; }
