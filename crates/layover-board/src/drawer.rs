@@ -2,13 +2,13 @@
 //! the hacks with their wear numbers and a preview each, and the history
 //! of what the line did and why.
 
-use crate::anim::{Motion, Spring};
 use crate::job::{Job, Outcome, Pace};
 use crate::linux::{NOT_RUNNING, load_config};
-use crate::stage::Stage;
 use crate::thumbs::Plays;
 use bar_anchor::Anchor;
+use bar_anchor::motion::{Motion, Spring};
 use bar_anchor::outside::Outside;
+use bar_anchor::stage::Stage;
 use gtk::prelude::*;
 use gtk::{gdk, glib};
 use gtk4_layer_shell::{Edge as LsEdge, Layer, LayerShell};

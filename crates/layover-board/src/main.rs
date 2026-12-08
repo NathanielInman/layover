@@ -10,8 +10,6 @@ fn main() {
 }
 
 #[cfg(target_os = "linux")]
-mod anim;
-#[cfg(target_os = "linux")]
 mod day;
 #[cfg(target_os = "linux")]
 mod drawer;
@@ -23,8 +21,6 @@ mod job;
 mod linux;
 #[cfg(target_os = "linux")]
 mod rail;
-#[cfg(target_os = "linux")]
-mod stage;
 #[cfg(target_os = "linux")]
 mod theme;
 #[cfg(target_os = "linux")]
