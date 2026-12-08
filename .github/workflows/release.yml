@@ -47,6 +47,7 @@ jobs:
       bins: layover layover-board
       build-args: -p layover -p layover-board
       include: packaging/systemd packaging/examples
+      notes-file: docs/releases/{version}.md
       # The archive must hold this commit's build, with every hack in it.
       package-script: |
         bin="$OUT/layover"
